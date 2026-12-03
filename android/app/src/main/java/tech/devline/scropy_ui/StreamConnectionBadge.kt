@@ -22,12 +22,26 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 
 @Composable
-internal fun StreamConnectionBadge(connectionStatus: String, videoRates: String, modifier: Modifier = Modifier) {
+internal fun StreamConnectionBadge(
+    connectionStatus: String,
+    videoRates: String,
+    modifier: Modifier = Modifier,
+    puckTemperature: String? = null,
+) {
     Surface(modifier, shape = RoundedCornerShape(10.dp), color = Color.Black.copy(alpha = 0.8f), contentColor = Color.White) {
         val summary = streamStatisticsParts(connectionStatus, videoRates).joinToString(" · ") { uiText(it) }
-        Text(summary, Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-            .horizontalScroll(rememberScrollState()).testTag("stream-status-line"),
-            style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
+        BoxWithConstraints(Modifier.padding(horizontal = 4.dp, vertical = 2.dp)) {
+            val temperatureMaxWidth = maxWidth * 0.55f
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(summary, Modifier.weight(1f, fill = false)
+                    .horizontalScroll(rememberScrollState()).testTag("stream-status-line"),
+                    style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
+                if (puckTemperature != null) {
+                    Text("· $puckTemperature", Modifier.widthIn(max = temperatureMaxWidth).testTag("stream-puck-temperature"),
+                        style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
     }
 }
 
@@ -42,6 +56,7 @@ internal fun StreamToolbar(
     onTimerStart: () -> Unit,
     onCloseAllApps: () -> Unit,
     modifier: Modifier = Modifier,
+    puckTemperature: String? = null,
     onToggleControls: () -> Unit,
 ) {
     Column(modifier.fillMaxWidth().background(Color.Black).padding(4.dp),
@@ -98,6 +113,7 @@ internal fun StreamToolbar(
                 Modifier.fillMaxWidth().testTag("stream-menu"), appCountdown, now, onToggleControls)
         }
         StreamConnectionBadge(connectionStatus, videoRates,
-            Modifier.fillMaxWidth().testTag("stream-statistics"))
+            Modifier.fillMaxWidth().testTag("stream-statistics"),
+            puckTemperature = puckTemperature)
     }
 }

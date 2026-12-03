@@ -18,7 +18,7 @@ Location: `android/app/src/main/assets/scrcpy-server`
 
 SHA-256: `deacb991ed2509715160ffdc7907e47b4160eb30d1566217e9047fd5b8850cae`
 
-This matches the official release asset digest checked during preparation. Apache-2.0 license text is included in `android/app/src/main/assets/open_source_licenses.txt`. The server binary is unmodified. The desktop scrcpy/ADB executables are **not** bundled; users install them separately.
+This matches the official release asset digest checked during preparation. Apache-2.0 license text is included in `android/app/src/main/assets/open_source_licenses.txt`. The server binary is unmodified. The desktop scrcpy/ADB executables are not included in the source checkout. The prebuilt Mac download includes scrcpy 4.0 and ADB; see its `Licenses` folder.
 
 ## Gradle wrapper and dependencies
 

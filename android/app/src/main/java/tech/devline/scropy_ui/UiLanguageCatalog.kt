@@ -134,6 +134,8 @@ internal val uiMessages = mapOf(
     "Wi-Fi 接続を準備中… AURA で USB デバッグを許可してください" to listOf("正在准备 Wi-Fi 连接… 请在 AURA 上允许 USB 调试", "Preparing Wi-Fi… Allow USB debugging on AURA"),
     "USB 接続" to listOf("USB 连接", "USB connection"),
     "USBで投影" to listOf("USB 投屏", "USB casting"),
+    "USB 投影設定" to listOf("USB 投屏设置", "USB casting settings"),
+    "発熱を抑えるには、800p・30fpsを選んでください。" to listOf("若想减少发热，请选 800p、30fps。", "Select 800p and 30fps to reduce heat."),
     "Wi-Fiで投影" to listOf("Wi-Fi 投屏", "Wi-Fi casting"),
     "USB のアクセスを許可した後、接続方法を選択してください。USB 投影は Wi-Fi 不要で、ケーブル接続を維持します。Wi-Fi 投影は両端末を同じ信頼できるネットワークに接続してください。" to listOf("允许 USB 访问后选择连接方式。有线投屏无需 Wi-Fi，必须保持数据线连接。无线投屏需要两台设备连接到同一可信 Wi-Fi。", "Allow USB access, then choose a connection method. USB casting needs no Wi-Fi; keep the cable connected. Wi-Fi casting requires both devices on the same trusted network."),
     "USB 端末を検索" to listOf("搜索 USB 设备", "Find USB devices"),

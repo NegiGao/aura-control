@@ -19,30 +19,32 @@ class UsbWirelessFallbackTest(unittest.TestCase):
             patch.object(server, "adb_devices", return_value=[{
                 "serial": "USB-TEST", "usb": True, "model": "Android_XR_Puck",
             }]),
-            patch.object(server, "device_wifi_ip", return_value="192.0.2.1"),
-            patch.object(server, "wireless_is_ready", return_value=False),
-            patch.object(server.time, "sleep"),
+            patch.object(server, "device_wifi_ips", return_value=["192.0.2.1"]),
+            patch.object(server.monitor_stop, "wait"),
         ]
         for item in self.patches:
             item.start()
             self.addCleanup(item.stop)
 
-    def run_adb(self, tcp_port):
+    def run_adb(self, tcp_port, *, unreachable_wireless=False):
         def result(command, **kwargs):
             output = "PHYSICAL-TEST" if command[-1] == "ro.serialno" else ""
             if command[-1] == "service.adb.tcp.port":
                 output = tcp_port
+            if (unreachable_wireless and output == "PHYSICAL-TEST"
+                    and command[1:3] != ["-s", "USB-TEST"]):
+                return subprocess.CompletedProcess(command, 1, "", "offline")
             return subprocess.CompletedProcess(command, 0, output, "")
         return patch.object(server.subprocess, "run", side_effect=result)
 
     def test_unreachable_network_does_not_restart_already_enabled_tcp_adb(self):
-        with self.run_adb("5555") as run:
+        with self.run_adb("5555", unreachable_wireless=True) as run:
             for _ in range(3):
                 self.assertEqual(server.ensure_wireless(), ("USB-TEST", None))
             self.assertFalse(any("tcpip" in call.args[0] for call in run.call_args_list))
 
-    def test_failed_bootstrap_is_attempted_only_once_per_device_and_address(self):
-        with self.run_adb("") as run:
+    def test_failed_bootstrap_is_attempted_only_once_per_device(self):
+        with self.run_adb("", unreachable_wireless=True) as run:
             for _ in range(3):
                 server.ensure_wireless()
             self.assertEqual(sum("tcpip" in call.args[0] for call in run.call_args_list), 1)
@@ -59,8 +61,7 @@ class UsbWirelessFallbackTest(unittest.TestCase):
     def test_wireless_can_recover_without_restarting_usb(self):
         with self.run_adb("5555") as run:
             server.ensure_wireless()
-            with patch.object(server, "connection_state", return_value=("USB-TEST", ["192.0.2.1:5555"])), \
-                 patch.object(server, "wireless_is_ready", return_value=True):
+            with patch.object(server, "connection_state", return_value=("USB-TEST", ["192.0.2.1:5555"])):
                 self.assertEqual(server.ensure_wireless(), ("USB-TEST", "192.0.2.1:5555"))
             self.assertEqual(server.verified_wireless["192.0.2.1:5555"]["serial"], "PHYSICAL-TEST")
             self.assertFalse(any("tcpip" in call.args[0] for call in run.call_args_list))
@@ -82,8 +83,7 @@ class UsbWirelessFallbackTest(unittest.TestCase):
         server.preferred_wireless = target
         with self.run_adb("5555") as run, \
              patch.object(server, "connection_state", return_value=(None, [])), \
-             patch.object(server, "adb_devices", return_value=[]), \
-             patch.object(server, "wireless_is_ready", return_value=True):
+             patch.object(server, "adb_devices", return_value=[]):
             self.assertEqual(server.ensure_wireless(), (None, target))
             commands = [call.args[0] for call in run.call_args_list]
             self.assertNotIn([str(server.ADB), "disconnect", target], commands)
@@ -95,8 +95,7 @@ class UsbWirelessFallbackTest(unittest.TestCase):
         server.verified_wireless[target] = {"serial": "OTHER-PHYSICAL", "address": target}
         with self.run_adb("5555"), \
              patch.object(server, "connection_state", return_value=(None, [target])), \
-             patch.object(server, "adb_devices", return_value=[]), \
-             patch.object(server, "wireless_is_ready", return_value=True):
+             patch.object(server, "adb_devices", return_value=[]):
             self.assertEqual(server.ensure_wireless(), (None, None))
             self.assertIsNone(server.preferred_wireless)
 
@@ -111,8 +110,7 @@ class UsbWirelessFallbackTest(unittest.TestCase):
         target = "192.0.2.1:5555"
         with self.run_adb("5555") as run, \
              patch.object(server, "connection_state", return_value=(None, [target])), \
-             patch.object(server, "adb_devices", return_value=[]), \
-             patch.object(server, "wireless_is_ready", return_value=True):
+             patch.object(server, "adb_devices", return_value=[]):
             self.assertEqual(server.ensure_wireless(), (None, target))
             self.assertEqual(server.verified_wireless[target]["serial"], "PHYSICAL-TEST")
             self.assertFalse(any("connect" in call.args[0] for call in run.call_args_list))
@@ -126,7 +124,6 @@ class UsbWirelessFallbackTest(unittest.TestCase):
                                "physical_serial": "PHYSICAL-TEST", "connection": "wireless"}
         with patch.object(server, "connection_state", return_value=(None, [target])), \
              patch.object(server, "adb_devices", return_value=[]), \
-             patch.object(server, "wireless_is_ready", side_effect=AssertionError("do not probe active video")), \
              patch.object(server.subprocess, "run", side_effect=AssertionError("do not reset active ADB")):
             self.assertEqual(server.ensure_wireless(discover=False), (None, target))
 
@@ -143,20 +140,20 @@ class UsbWirelessFallbackTest(unittest.TestCase):
         first, second = "192.0.2.1:5555", "192.0.2.2:5555"
         server.verified_wireless.update({target: {"serial": "PHYSICAL-TEST", "address": target}
                                          for target in (first, second)})
-        def probe(target):
-            if target == first:
-                raise subprocess.TimeoutExpired("adb", 5)
-            return True
-        with self.run_adb("5555"), \
-             patch.object(server, "connection_state", return_value=(None, [second])), \
+        server.verified_wireless[first]["serial"] = "FIRST"
+        def run(command, **kwargs):
+            if first in command:
+                raise subprocess.TimeoutExpired("adb", 3)
+            return subprocess.CompletedProcess(command, 0, "PHYSICAL-TEST", "")
+        with patch.object(server, "connection_state", return_value=(None, [second])), \
              patch.object(server, "adb_devices", return_value=[]), \
-             patch.object(server, "wireless_is_ready", side_effect=probe):
+             patch.object(server.subprocess, "run", side_effect=run):
             self.assertEqual(server.ensure_wireless(discover=False), (None, second))
 
     def test_verified_new_address_replaces_old_address_for_the_same_headset(self):
         old, new = "192.0.2.1:5555", "192.0.2.2:5555"
         server.verified_wireless[old] = {"serial": "PHYSICAL-TEST", "address": old}
-        with self.run_adb("5555"), patch.object(server, "wireless_is_ready", return_value=True):
+        with self.run_adb("5555"):
             self.assertTrue(server.confirm_wireless(new, "PHYSICAL-TEST"))
         self.assertNotIn(old, server.verified_wireless)
         self.assertEqual(server.verified_wireless[new]["serial"], "PHYSICAL-TEST")
@@ -174,7 +171,6 @@ class UsbWirelessFallbackTest(unittest.TestCase):
             return subprocess.CompletedProcess(command, 0, "SECOND", "")
         with patch.object(server, "connection_state", return_value=(None, [first, second])), \
              patch.object(server, "adb_devices", return_value=[]), \
-             patch.object(server, "wireless_is_ready", side_effect=lambda target: target == second), \
              patch.object(server.subprocess, "run", side_effect=run):
             self.assertEqual(server.ensure_wireless(discover=False), (None, first))
         self.assertEqual(server.verified_wireless[second]["serial"], "SECOND")
@@ -204,7 +200,6 @@ class UsbWirelessFallbackTest(unittest.TestCase):
             return subprocess.CompletedProcess(command, 0, output, "")
         with patch.object(server, "connection_state", return_value=(None, [])), \
              patch.object(server, "adb_devices", return_value=[]), \
-             patch.object(server, "wireless_is_ready", return_value=True), \
              patch.object(server.subprocess, "run", side_effect=run) as calls:
             self.assertEqual(server.ensure_wireless(discover=False), (None, new))
         commands = [call.args[0] for call in calls.call_args_list]
@@ -220,7 +215,6 @@ class UsbWirelessFallbackTest(unittest.TestCase):
             return subprocess.CompletedProcess(command, 0, output, "")
         with patch.object(server, "connection_state", return_value=(None, [])), \
              patch.object(server, "adb_devices", return_value=[]), \
-             patch.object(server, "wireless_is_ready", return_value=True), \
              patch.object(server.subprocess, "run", side_effect=run):
             self.assertEqual(server.ensure_wireless(discover=False), (None, None))
         self.assertNotIn(new, server.verified_wireless)
@@ -230,7 +224,7 @@ class UsbWirelessFallbackTest(unittest.TestCase):
         first, second = "192.0.2.1:5555", "192.0.2.2:5555"
         server.verified_wireless.update({target: {"serial": identity, "address": target}
                                          for target, identity in ((first, "FIRST"), (second, "SECOND"))})
-        with self.run_adb("5555") as calls, \
+        with self.run_adb("5555", unreachable_wireless=True) as calls, \
              patch.object(server, "connection_state", return_value=(None, [])), \
              patch.object(server, "adb_devices", return_value=[]), \
              patch.object(server.time, "monotonic", return_value=100):
@@ -257,7 +251,6 @@ class UsbWirelessFallbackTest(unittest.TestCase):
                 return subprocess.CompletedProcess(command, 0, "PHYSICAL-TEST", "")
             with patch.object(server, "connection_state", return_value=(None, [])), \
                  patch.object(server, "adb_devices", return_value=[]), \
-                 patch.object(server, "wireless_is_ready", return_value=True), \
                  patch.object(server.subprocess, "run", side_effect=run):
                 self.assertEqual(server.ensure_wireless(discover=False), (None, target))
 

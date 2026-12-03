@@ -79,8 +79,8 @@ enum class StreamQuality(
         }
 
     companion object {
-        fun from(value: String?): StreamQuality =
-            entries.firstOrNull { it.name == value } ?: SMOOTH
+        fun from(value: String?, fallback: StreamQuality = SMOOTH): StreamQuality =
+            entries.firstOrNull { it.name == value } ?: fallback
     }
 }
 
@@ -151,6 +151,7 @@ class StreamActivity : ComponentActivity() {
     private var audioWarning = mutableStateOf<String?>(null)
     private var videoRates = mutableStateOf(WAITING_VIDEO_RATES)
     private var videoResolution = mutableStateOf("— × —")
+    private var puckTemperatureC = mutableStateOf<Int?>(null)
     private var appCountdown = mutableStateOf<AppCountdown?>(null)
     private var externalDisplayAttached = mutableStateOf(false)
     private var externalDisplayStatus = mutableStateOf("Beam Pro 本体表示")
@@ -196,7 +197,10 @@ class StreamActivity : ComponentActivity() {
 
         val host = intent.getStringExtra(EXTRA_HOST)
         val port = intent.getIntExtra(EXTRA_PORT, 5555)
-        streamQuality = StreamQuality.from(intent.getStringExtra(EXTRA_QUALITY))
+        streamQuality = StreamQuality.from(
+            intent.getStringExtra(EXTRA_QUALITY),
+            fallback = if (usbDevice == null) StreamQuality.SMOOTH else StreamQuality.LOW,
+        )
         streamFrameRate = StreamFrameRate.from(intent.getStringExtra(EXTRA_FRAME_RATE))
 
         if (usbDevice == null && host == null) { finish(); return }
@@ -229,6 +233,7 @@ class StreamActivity : ComponentActivity() {
                     audioWarning = audioWarning.value,
                     connectionStatus = connectionStatus,
                     videoRates = "${videoResolution.value}\n${videoRates.value}",
+                    puckTemperature = if (isConnected.value && !controlOnly.value) puckTemperatureLabel(puckTemperatureC.value) else null,
                     appCountdown = appCountdown.value,
                     onClearAppCountdown = { appCountdown.value = null },
                     onToggleScreen = {
@@ -469,8 +474,25 @@ class StreamActivity : ComponentActivity() {
         videoDecoder = decoder
         statisticsJob?.cancel()
         videoRates.value = WAITING_VIDEO_RATES
+        puckTemperatureC.value = null
         val sampler = VideoRateSampler(SystemClock.elapsedRealtime())
         statisticsJob = lifecycleScope.launch {
+            launch {
+                while (isConnected.value && adbConn === connection && videoDecoder === decoder) {
+                    val degrees = try {
+                        withContext(Dispatchers.IO) {
+                            parseLivePuckTemperature(connection.readCommand("shell:dumpsys -t 2 thermalservice", 3_000))
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (!isConnected.value || adbConn !== connection || videoDecoder !== decoder) break
+                    puckTemperatureC.value = degrees
+                    delay(5_000)
+                }
+            }
             while (isConnected.value && videoDecoder === decoder) {
                 delay(1000)
                 if (!isConnected.value || videoDecoder !== decoder) break
@@ -594,6 +616,7 @@ class StreamActivity : ComponentActivity() {
         statisticsJob?.cancel()
         statisticsJob = null
         videoRates.value = WAITING_VIDEO_RATES
+        puckTemperatureC.value = null
         decodeJob?.cancel()
         audioJob?.cancel()
         controlSender?.close()
@@ -760,6 +783,7 @@ internal fun BeamProControllerScreen(
     onDisconnect: () -> Unit,
     onRetry: () -> Unit,
     onCommand: (String, String) -> Unit,
+    puckTemperature: String? = null,
 ) {
     // A monotonic deadline survives menu dismissal, output-mode changes and rotation.
     var timerDeadline by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -791,6 +815,7 @@ internal fun BeamProControllerScreen(
             audioWarning = audioWarning,
             connectionStatus = connectionStatus,
             videoRates = videoRates,
+            puckTemperature = puckTemperature,
             onToggleScreen = onToggleScreen,
             onSurfaceReady = onSurfaceReady,
             onSurfaceDestroyed = onSurfaceDestroyed,
@@ -820,6 +845,7 @@ internal fun BeamProControllerScreen(
         ) {
             StreamToolbar(connectionStatus, if (controlOnly) "" else videoRates,
                 externalControlsVisible, timer, appCountdown, timerNow,
+                puckTemperature = puckTemperature,
                 onTimerStart = onTimerStart,
                 onCloseAllApps = { AuraCommands.closeAllApps.let { onCommand(it.label, it.command) } },
                 onToggleControls = { externalControlsVisible = !externalControlsVisible })
@@ -941,6 +967,7 @@ internal fun LocalBeamProStreamScreen(
     onTimerReset: () -> Unit,
     appCountdown: AppCountdown?,
     timerNow: Long,
+    puckTemperature: String? = null,
 ) {
     var controlsVisible by remember { mutableStateOf(false) }
 
@@ -1015,6 +1042,7 @@ internal fun LocalBeamProStreamScreen(
                     StreamToolbar(connectionStatus,
                         videoRates + (audioWarning?.let { "\n$it" } ?: ""),
                         controlsVisible, timer, appCountdown, timerNow,
+                        puckTemperature = puckTemperature,
                         onTimerStart = onTimerStart,
                         onCloseAllApps = { AuraCommands.closeAllApps.let { onCommand(it.label, it.command) } },
                         onToggleControls = { controlsVisible = !controlsVisible })

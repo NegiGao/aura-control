@@ -8,8 +8,14 @@ import server
 
 
 class WebVersionTest(unittest.TestCase):
+    def test_loopback_listener_starts_without_reverse_dns(self):
+        with patch("socket.getfqdn", side_effect=AssertionError("unexpected reverse DNS")):
+            with server.LoopbackHTTPServer(("127.0.0.1", 0), server.Handler) as httpd:
+                self.assertEqual(httpd.server_name, "127.0.0.1")
+                self.assertGreater(httpd.server_port, 0)
+
     def test_freshness_checks_do_not_touch_adb_or_reuse_old_code(self):
-        with server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler) as httpd:
+        with server.LoopbackHTTPServer(("127.0.0.1", 0), server.Handler) as httpd:
             thread = threading.Thread(target=httpd.serve_forever, daemon=True)
             thread.start()
             base = f"http://127.0.0.1:{httpd.server_port}"

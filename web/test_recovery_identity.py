@@ -40,8 +40,9 @@ class RecoveryIdentityTest(unittest.TestCase):
             output = ""
         elif args[2:] == ["shell", "getprop", "ro.serialno"]:
             output = self.serials.get(args[1], "")
-        elif args[2:] == ["shell", "ip", "-4", "addr", "show", "wlan0"]:
-            output = f"inet {self.wlan_ip}/24" if self.wlan_ip else ""
+        elif args[2:] == ["shell", "ip", "-o", "-4", "addr", "show", "up", "scope", "global"]:
+            self.assertEqual(args[1], self.USB)
+            output = f"7: wlan1 inet {self.wlan_ip}/24 scope global wlan1" if self.wlan_ip else ""
         else:
             raise AssertionError(f"unexpected ADB command: {args}")
         return subprocess.CompletedProcess(command, 0, output, "")

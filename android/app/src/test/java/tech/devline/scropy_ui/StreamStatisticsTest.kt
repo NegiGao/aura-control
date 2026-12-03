@@ -7,6 +7,38 @@ import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class StreamStatisticsTest {
+    @Test fun puckReadingUsesOnlyLiveVirtualSkinTemperature() {
+        val dump = """
+            Cached temperatures:
+                Temperature{mValue=49.5, mType=3, mName=VIRTUAL-SKIN, mStatus=0}
+            Current temperatures from HAL:
+                Temperature{mValue=35.8, mType=3, mName=VIRTUAL-SKIN, mStatus=0}
+                Temperature{mValue=52.1, mType=0, mName=CPU0, mStatus=0}
+            Current cooling devices from HAL:
+        """.trimIndent()
+        assertEquals(36, parseLivePuckTemperature(dump))
+        assertEquals("Puck 36°C", puckTemperatureLabel(parseLivePuckTemperature(dump)))
+        assertNull(parseLivePuckTemperature(dump.substringBefore("Current temperatures from HAL:")))
+    }
+
+    @Test fun missingInvalidAndDifferentSensorsCannotShowAsPuckTemperature() {
+        val header = "Current temperatures from HAL:\n"
+        for (value in listOf("NaN", "Infinity", "35000", "invalid")) {
+            assertNull(parseLivePuckTemperature(header +
+                "Temperature{mValue=$value, mType=3, mName=VIRTUAL-SKIN, mStatus=0}"))
+        }
+        assertNull(parseLivePuckTemperature(header + """
+            Temperature{mValue=33.0, mType=2, mName=battery, mStatus=0}
+            Temperature{mValue=39.0, mType=3, mName=VIRTUAL-SKIN-CHARGE, mStatus=0}
+            Temperature{mValue=30.0, mType=3, mName=frame_temp_glasses, mStatus=0}
+        """.trimIndent()))
+        assertNull(parseLivePuckTemperature(header + """
+            Current cooling devices from HAL:
+            Temperature{mValue=36.0, mType=3, mName=VIRTUAL-SKIN, mStatus=0}
+        """.trimIndent()))
+        assertEquals("Puck —", puckTemperatureLabel(null))
+    }
+
     @Test fun compactStatusPreservesEveryMetricWithoutSourceLineBreaks() {
         assertEquals(listOf("USB 接続中", "1280×800", "59.8fps 2.43Mbps"),
             streamStatisticsParts("USB 接続中", "1280 × 800\n受信 59.8fps / 映像 2.43Mbps"))

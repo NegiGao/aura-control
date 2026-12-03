@@ -1,8 +1,28 @@
 package tech.devline.scropy_ui
 
 import java.util.Locale
+import kotlin.math.roundToInt
 
 internal const val WAITING_VIDEO_RATES = "受信 — fps / 映像 — Mbps"
+
+// Android's regex engine requires both literal braces escaped. Keep optional parsing off badge startup.
+private val puckSkinReading by lazy {
+    Regex("""Temperature\{mValue=([^,]+),\s*mType=3,\s*mName=VIRTUAL-SKIN,\s*mStatus=\d+\}""")
+}
+
+/** The live Puck thermal model is distinct from cached readings and glasses/battery sensors. */
+internal fun parseLivePuckTemperature(output: String): Int? =
+    output.lineSequence()
+        .dropWhile { it.trim() != "Current temperatures from HAL:" }
+        .drop(1)
+        .map(String::trim)
+        .takeWhile { it.isBlank() || it.startsWith("Temperature{") }
+        .firstNotNullOfOrNull { puckSkinReading.matchEntire(it)?.groupValues?.get(1)?.toDoubleOrNull() }
+        ?.takeIf { it in -40.0..150.0 }
+        ?.roundToInt()
+
+internal fun puckTemperatureLabel(degreesC: Int?): String =
+    "Puck ${degreesC?.let { "$it°C" } ?: "—"}"
 
 /** Keep separate translation units before joining the compact, scrollable status line. */
 internal fun streamStatisticsParts(connectionStatus: String, videoRates: String): List<String> =

@@ -23,8 +23,8 @@ android {
         applicationId = "dev.negigao.auracontrol.publicapp"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.49-public"
+        versionCode = 3
+        versionName = "0.53-public"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

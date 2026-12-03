@@ -22,4 +22,11 @@ class StreamQualityTest {
         assertEquals(StreamFrameRate.FPS_60, StreamFrameRate.from(null))
         assertEquals(listOf("30fps", "60fps"), StreamFrameRate.entries.map { it.label })
     }
+
+    @Test
+    fun usbFallsBackToLowWhenNoQualityWasPassed() {
+        assertEquals(StreamQuality.LOW, StreamQuality.from(null, fallback = StreamQuality.LOW))
+        assertEquals(StreamQuality.LOW, StreamQuality.from("unknown", fallback = StreamQuality.LOW))
+        assertEquals(StreamQuality.HIGH, StreamQuality.from("HIGH", fallback = StreamQuality.LOW))
+    }
 }

@@ -357,16 +357,18 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val ACTION_USB_PERMISSION = "tech.devline.scropy_ui.USB_PERMISSION"
+        private const val EXTRA_USB_PERMISSION_REQUEST_ID = "usb_permission_request_id"
     }
 
-    private var usbPermissionCallback: ((Boolean) -> Unit)? = null
+    private val usbPermissionRequest = UsbPermissionRequest()
 
     private val usbReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action == ACTION_USB_PERMISSION) {
-                val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
-                usbPermissionCallback?.invoke(granted)
-                usbPermissionCallback = null
+                usbPermissionRequest.complete(
+                    intent.getStringExtra(EXTRA_USB_PERMISSION_REQUEST_ID),
+                    intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false),
+                )
             }
         }
     }
@@ -414,31 +416,31 @@ class MainActivity : ComponentActivity() {
                             )
                         })
                     },
-                    onLaunchUsbStream = { device ->
+                    onLaunchUsbStream = { device, quality, frameRate ->
                         startActivity(Intent(this, StreamActivity::class.java).apply {
                             putExtra(StreamActivity.EXTRA_USB_DEVICE, device)
-                            putExtra(
-                                StreamActivity.EXTRA_QUALITY,
-                                getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                                    .getString(KEY_STREAM_QUALITY, StreamQuality.SMOOTH.name),
-                            )
-                            putExtra(
-                                StreamActivity.EXTRA_FRAME_RATE,
-                                getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                                    .getString(KEY_STREAM_FRAME_RATE, StreamFrameRate.FPS_60.name),
-                            )
+                            putExtra(StreamActivity.EXTRA_QUALITY, quality.name)
+                            putExtra(StreamActivity.EXTRA_FRAME_RATE, frameRate.name)
                         })
                     },
                     onRequestUsbPermission = { device, cb ->
-                        usbPermissionCallback = cb
+                        val requestId = usbPermissionRequest.begin(cb)
                         val mgr = getSystemService(USB_SERVICE) as UsbManager
-                        mgr.requestPermission(
-                            device,
-                            PendingIntent.getBroadcast(
-                                this, 0, Intent(ACTION_USB_PERMISSION).setPackage(packageName),
-                                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+                        try {
+                            mgr.requestPermission(
+                                device,
+                                PendingIntent.getBroadcast(
+                                    this,
+                                    requestId.hashCode(),
+                                    Intent(ACTION_USB_PERMISSION).setPackage(packageName)
+                                        .putExtra(EXTRA_USB_PERMISSION_REQUEST_ID, requestId),
+                                    PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_MUTABLE,
+                                )
                             )
-                        )
+                        } catch (e: RuntimeException) {
+                            App.writeDiag("MainActivity: USB permission request failed (${e.javaClass.simpleName})")
+                            usbPermissionRequest.complete(requestId, false)
+                        }
                     },
                 )
             }
@@ -446,6 +448,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        usbPermissionRequest.clear()
         super.onDestroy()
         runCatching { unregisterReceiver(usbReceiver) }
     }
@@ -456,7 +459,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun AppNavHost(
     onLaunchStream: (host: String, port: Int, serial: String?) -> Unit,
-    onLaunchUsbStream: (device: UsbDevice) -> Unit,
+    onLaunchUsbStream: (device: UsbDevice, quality: StreamQuality, frameRate: StreamFrameRate) -> Unit,
     onRequestUsbPermission: (device: UsbDevice, cb: (Boolean) -> Unit) -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -493,7 +496,10 @@ fun AppNavHost(
             prefs = prefs,
             onLaunchWifiStream = { host, port, serial -> onLaunchStream(host, port, serial); popToRoot() },
             onBack = ::pop,
-            onLaunchUsbStream = { device -> onLaunchUsbStream(device); popToRoot() },
+            onLaunchUsbStream = { device, quality, frameRate ->
+                onLaunchUsbStream(device, quality, frameRate)
+                popToRoot()
+            },
             onOpenShell = { conn, label -> push(Screen.ShellTerminal(conn, label)) },
             onRequestUsbPermission = onRequestUsbPermission,
         )
@@ -1579,7 +1585,7 @@ fun UsbConnectScreen(
     prefs: android.content.SharedPreferences,
     onLaunchWifiStream: (String, Int, String?) -> Unit,
     onBack: () -> Unit,
-    onLaunchUsbStream: (device: UsbDevice) -> Unit,
+    onLaunchUsbStream: (device: UsbDevice, quality: StreamQuality, frameRate: StreamFrameRate) -> Unit,
     onOpenShell: (conn: AdbConnection, label: String) -> Unit,
     onRequestUsbPermission: (device: UsbDevice, cb: (Boolean) -> Unit) -> Unit,
 ) {
@@ -1587,8 +1593,11 @@ fun UsbConnectScreen(
     val scope = rememberCoroutineScope()
     val usbManager = remember { ctx.getSystemService(Context.USB_SERVICE) as UsbManager }
 
+    // USB permission can change without changing the attached device list.
+    fun readUsbAccess() = usbAccessSnapshot(findAdbDevices(usbManager), usbManager::hasPermission)
+
     var action by remember { mutableStateOf(AppAction.STREAM) }
-    var devices by remember { mutableStateOf(findAdbDevices(usbManager)) }
+    var devices by remember { mutableStateOf(readUsbAccess()) }
     var connectingDevice by remember { mutableStateOf<UsbDevice?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
     var pendingConn by remember { mutableStateOf<AdbConnection?>(null) }
@@ -1616,9 +1625,9 @@ fun UsbConnectScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(usbManager) {
         while (true) {
-            devices = findAdbDevices(usbManager)
+            devices = readUsbAccess()
             kotlinx.coroutines.delay(1000)
         }
     }
@@ -1648,7 +1657,7 @@ fun UsbConnectScreen(
             Spacer(Modifier.height(20.dp))
             Text("USB のアクセスを許可した後、接続方法を選択してください。USB 投影は Wi-Fi 不要で、ケーブル接続を維持します。Wi-Fi 投影は両端末を同じ信頼できるネットワークに接続してください。", style = MaterialTheme.typography.bodySmall)
             OutlinedButton(
-                onClick = { devices = findAdbDevices(usbManager); status = null },
+                onClick = { devices = readUsbAccess(); status = null },
                 modifier = Modifier.fillMaxWidth(),
             ) { Text("USB 端末を検索") }
             Spacer(Modifier.height(16.dp))
@@ -1659,8 +1668,7 @@ fun UsbConnectScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
-                devices.forEach { device ->
-                    val hasPermission = usbManager.hasPermission(device)
+                devices.forEach { (device, hasPermission) ->
                     ElevatedCard(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             Text(device.productName ?: "不明な端末", style = MaterialTheme.typography.titleSmall)
@@ -1673,9 +1681,14 @@ fun UsbConnectScreen(
                             when {
                                 !hasPermission -> Button(
                                     onClick = {
+                                        status = null
                                         onRequestUsbPermission(device) { granted ->
-                                            if (granted) { devices = findAdbDevices(usbManager); status = null }
-                                            else status = "アクセスが許可されませんでした"
+                                            if (scope.isActive) {
+                                                devices = readUsbAccess()
+                                                if (!granted && devices.any { it.device == device && !it.granted }) {
+                                                    status = "アクセスが許可されませんでした"
+                                                }
+                                            }
                                         }
                                     },
                                     modifier = Modifier.fillMaxWidth(),
@@ -1685,18 +1698,20 @@ fun UsbConnectScreen(
                                     Spacer(Modifier.width(8.dp))
                                     Text("接続中…", style = MaterialTheme.typography.bodySmall)
                                 }
-                                action == AppAction.STREAM -> UsbProjectionButtons(
-                                    enabled = connectingDevice == null,
-                                    onUsb = {
-                                        if (connectingDevice == null) {
-                                            // Do not open a probe connection: StreamActivity owns USB for its lifetime.
-                                            status = null
-                                            connectingDevice = device
-                                            onLaunchUsbStream(device)
-                                        }
-                                    },
-                                    onWifi = { prepareWifi(device) },
-                                )
+                                action == AppAction.STREAM -> key(device.deviceName) {
+                                    UsbProjectionButtons(
+                                        enabled = connectingDevice == null,
+                                        onUsb = { quality, frameRate ->
+                                            if (connectingDevice == null) {
+                                                // Do not open a probe connection: StreamActivity owns USB for its lifetime.
+                                                status = null
+                                                connectingDevice = device
+                                                onLaunchUsbStream(device, quality, frameRate)
+                                            }
+                                        },
+                                        onWifi = { prepareWifi(device) },
+                                    )
+                                }
                                 else -> Button(
                                     onClick = {
                                         if (connectingDevice != null) return@Button

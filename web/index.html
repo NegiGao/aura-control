@@ -94,6 +94,9 @@
     .compact-controls .field { margin-bottom: 0; }
     .compact-controls select { width: 116px; }
     .audio-field select { width: 144px; }
+    .usb-settings h3 { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
+    .usb-settings .compact-controls { display: grid; grid-template-columns: minmax(0,1fr) 7rem; max-width: 18rem; margin-bottom: 8px; }
+    .usb-settings select { width: 100%; }
     .setting-note { margin: 5px 0 12px; color: var(--muted); font-size: 12px; line-height: 1.55; }
     select { width: 100%; min-width: 0; min-height: 44px; padding: 9px 28px 9px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); font-size: 14px; }
     .toggles { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin: 12px 0; }
@@ -173,6 +176,7 @@
       .aura-volume-control { grid-template-columns: minmax(0,1fr); gap: 6px; }
       .toggles { column-gap: 12px; }
     }
+    @media (max-width: 360px) { .usb-settings .compact-controls { grid-template-columns: minmax(0,1fr); } }
     @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
   </style>
 </head>
@@ -181,7 +185,7 @@
     <header>
       <div class="brand">
         <h1>Aura Control Public</h1>
-        <p class="eyebrow">SCRCPY 4.0 / 3 DEVICE / V3.12.9 / PUBLIC 0.49</p>
+        <p class="eyebrow">SCRCPY 4.0 / 3 DEVICE / V3.12.12 / PUBLIC</p>
       </div>
       <nav class="language-toolbar" aria-label="言語">
       <span>言語</span>
@@ -202,9 +206,9 @@
     <section class="panels" id="panels" aria-label="3台の投影コントロール"></section>
   </main>
 
-  <script src="ui_languages.js?v=3.12.9"></script>
-  <script src="i18n.js?v=3.12.9"></script>
-  <script src="experience_timers.js?v=3.12.9"></script>
+  <script src="ui_languages.js?v=3.12.12"></script>
+  <script src="i18n.js?v=3.12.12"></script>
+  <script src="experience_timers.js?v=3.12.12"></script>
   <script>
     const appItems = [
       ['youtube', 'YouTube XR', 'icons/youtube.png'],
@@ -268,16 +272,20 @@
               <div class="field"><label class="caption" for="frame-rate-${slot}">フレームレート</label><select id="frame-rate-${slot}" data-field="frameRate"><option value="30">30fps</option><option value="60">60fps</option></select></div>
               <div class="field audio-field"><label class="caption" for="audio-${slot}">音声</label><select id="audio-${slot}" data-field="audio"><option value="no-audio">🎧</option><option value="playback">💻 再生</option><option value="output">💻 出力</option><option value="both">🎧＋💻</option></select></div>
             </div>
-            <div class="usb-settings" hidden>
-              <label class="caption" for="usb-level-${slot}">USB 等級</label><select id="usb-level-${slot}" data-field="usbLevel"><option value="highest">最高（自動設定）</option></select>
-              <p class="setting-note">端末の元解像度・60fps上限・映像20Mbps・音声256kbps。発熱と消費電力は増加します。</p>
+            <section class="usb-settings" aria-labelledby="usb-title-${slot}" hidden>
+              <h3 id="usb-title-${slot}">USB 投影</h3>
+              <div class="compact-controls">
+                <div class="field"><label class="caption" for="usb-resolution-${slot}">解像度</label><select id="usb-resolution-${slot}" data-field="usbResolution" aria-describedby="usb-note-${slot}"><option value="1280" selected>低 · 800p</option><option value="1600">中 · 1000p</option><option value="1920">高 · 1200p</option></select></div>
+                <div class="field"><label class="caption" for="usb-frame-rate-${slot}">フレームレート上限</label><select id="usb-frame-rate-${slot}" data-field="usbFrameRate" aria-describedby="usb-note-${slot}"><option value="30">30fps</option><option value="60" selected>60fps</option></select></div>
+              </div>
+              <p class="setting-note" id="usb-note-${slot}">初期設定：800p・60fps。録画にもこの設定を使います。解像度はAURA（16:10）の目安です。高い設定ほど発熱しやすくなります。</p>
               <p class="setting-note usb-audio-note">🎧＋💻（PC音声は同時に1台のみ）</p>
-            </div>
+            </section>
             <p class="setting-note wireless-note">解像度はAURA（16:10）の目安。録画ON時は元解像度・60fps上限・20Mbpsで取得します。発熱・通信量が増加します。</p>
-            <p class="setting-note">録画：MP4 / H.264。端末から取得したフレームレートのまま保存します（60fps上限）。停止後の変換はありません。</p>
+            <p class="setting-note">録画：MP4 / H.264。端末から取得したフレームレートのまま保存します。停止後の変換はありません。</p>
             <div class="toggles">
               <label class="toggle"><span>前面</span><input data-field="alwaysTop" type="checkbox" checked></label>
-              <label class="toggle" title="MP4 / H.264・元解像度・60fps上限。停止すると録画フォルダに直接保存します。"><span>録画 MP4</span><input data-field="record" type="checkbox"></label>
+              <label class="toggle" title="MP4 / H.264。停止すると録画フォルダに直接保存します。"><span>録画 MP4</span><input data-field="record" type="checkbox"></label>
               <label class="toggle"><span>マウス</span><input data-field="mouse" type="checkbox"></label>
               <div class="aura-volume-control" aria-label="AURAのメディア音量"><span>AURA 🔊</span>${levelButtons('media-volume')}</div>
             </div>
@@ -430,6 +438,11 @@
     }
 
     function saveSelection(slot, device) {
+      if (selectedPhysical[slot] !== (device?.physical_serial || '')) {
+        document.querySelectorAll(`[data-slot="${slot}"] .usb-settings select`).forEach(select => {
+          select.value = select.querySelector('option[selected]').value;
+        });
+      }
       selectedTargets[slot] = device?.serial || '';
       selectedPhysical[slot] = device?.physical_serial || '';
       if (!device) manualTransport.delete(slot);
@@ -631,6 +644,10 @@
             language: AuraI18n.language,
             resolution: panel.querySelector('[data-field="resolution"]').value,
             frame_rate: panel.querySelector('[data-field="frameRate"]').value,
+            ...(panel.querySelector('.usb-settings').hidden ? {} : {
+              usb_resolution: panel.querySelector('[data-field="usbResolution"]').value,
+              usb_frame_rate: panel.querySelector('[data-field="usbFrameRate"]').value
+            }),
             audio: panel.querySelector('[data-field="audio"]').value,
             always_top: panel.querySelector('[data-field="alwaysTop"]').checked,
             record: panel.querySelector('[data-field="record"]').checked,

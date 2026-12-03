@@ -25,10 +25,24 @@ class ProjectionSettingsTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 server.projection_settings(options, "wireless")
 
-    def test_usb_forces_highest_even_with_low_client_values(self):
-        settings = server.projection_settings({"resolution": "1280", "frame_rate": "30", "audio": "no-audio"}, "usb")
-        self.assertEqual(settings, {"resolution": "0", "frame_rate": "60", "audio": "both",
-                                    "video_bit_rate": "20M", "audio_bit_rate": "256k"})
+    def test_usb_defaults_are_low_heat_even_with_legacy_wireless_fields(self):
+        settings = server.projection_settings({"resolution": "1920", "frame_rate": "30", "audio": "no-audio"}, "usb")
+        self.assertEqual(settings, {"resolution": "1280", "frame_rate": "60", "audio": "both",
+                                    "video_bit_rate": "4M", "audio_bit_rate": "256k"})
+
+    def test_usb_explicit_profiles_and_recording_share_limits(self):
+        for resolution, bitrate in (("1280", "4M"), ("1600", "6M"), ("1920", "8M")):
+            for fps in ("30", "60"):
+                for record in (False, True):
+                    settings = server.projection_settings({"usb_resolution": resolution, "usb_frame_rate": fps,
+                                                          "record": record}, "usb")
+                    self.assertEqual((settings["resolution"], settings["frame_rate"], settings["video_bit_rate"]),
+                                     (resolution, fps, bitrate))
+
+    def test_invalid_usb_settings_are_rejected(self):
+        for options in ({"usb_frame_rate": "120"}, {"usb_resolution": "0"}, {"usb_resolution": "invalid"}):
+            with self.assertRaises(ValueError):
+                server.projection_settings(options, "usb")
 
     def test_wireless_recording_uses_highest_and_preserves_audio_choice(self):
         for audio in ("no-audio", "playback", "output", "both"):
@@ -56,6 +70,7 @@ class ProjectionSettingsTest(unittest.TestCase):
                     _, connection, command, audio, adjusted = server.start_scrcpy({
                         "slot": "1", "target": "client-choice", "resolution": "1280",
                         "frame_rate": "30", "audio": "both", "record": True,
+                        "usb_resolution": "1600", "usb_frame_rate": "30",
                         "language": "en",
                     })
                     self.assertIn("--display-id=4", command)
@@ -68,18 +83,15 @@ class ProjectionSettingsTest(unittest.TestCase):
                     self.assertNotIn("recording_job", server.streams["1"])
                     self.assertIn("--record-format=mp4", command)
                     self.assertIn("--video-codec=h264", command)
-                    self.assertIn("--max-size=0", command)
-                    self.assertIn("--max-fps=60", command)
-                    self.assertIn("--video-bit-rate=20M", command)
+                    is_usb = connection == "usb"
+                    self.assertIn("--max-size=1600" if is_usb else "--max-size=0", command)
+                    self.assertIn("--max-fps=30" if is_usb else "--max-fps=60", command)
+                    self.assertIn("--video-bit-rate=6M" if is_usb else "--video-bit-rate=20M", command)
                     if not audio_busy:
                         self.assertIn("--audio-codec=aac", command)
                         self.assertIn("--audio-bit-rate=256k", command)
                     if connection == "usb":
-                        self.assertIn("--max-size=0", command)
-                        self.assertIn("--max-fps=60", command)
-                        self.assertIn("--video-bit-rate=20M", command)
                         if not audio_busy:
-                            self.assertIn("--audio-bit-rate=256k", command)
                             self.assertIn("--audio-dup", command)
                     self.assertEqual(adjusted, audio_busy)
                     if audio_busy:

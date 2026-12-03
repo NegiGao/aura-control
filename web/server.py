@@ -13,6 +13,7 @@ import time
 from datetime import datetime
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from socketserver import TCPServer
 from urllib.parse import quote, urlsplit
 
 
@@ -85,6 +86,8 @@ def adb_devices(timeout=5):
 def device_choices():
     choices = []
     for device in adb_devices():
+        if not device["usb"] and not is_wireless_target(device["serial"]):
+            continue
         try:
             result = subprocess.run(
                 [str(ADB), "-s", device["serial"], "shell", "getprop", "ro.serialno"],
@@ -103,41 +106,44 @@ def device_choices():
     return choices
 
 
+def is_wireless_target(serial):
+    return ":" in serial or (serial.startswith("adb-") and serial.rstrip(".").endswith("._adb-tls-connect._tcp"))
+
+
 def connection_state():
     devices = adb_devices()
     usb = next((item["serial"] for item in devices if item["usb"]), None)
     wireless = [
         item["serial"] for item in devices
-        if not item["usb"] and ":" in item["serial"]
+        if not item["usb"] and is_wireless_target(item["serial"])
     ]
     return usb, wireless
 
 
-def device_wifi_ip(serial, timeout=5):
+def usable_wifi_ipv4(value):
+    try:
+        address = ipaddress.IPv4Address(value)
+    except ValueError:
+        return False
+    return not (address.is_link_local or address.is_loopback or address.is_multicast
+                or address.is_unspecified or address.is_reserved)
+
+
+def device_wifi_ips(serial, timeout=2):
+    """Use the addresses on all active WLAN interfaces, not a fixed wlan0."""
     result = subprocess.run(
-        [str(ADB), "-s", serial, "shell", "ip", "-4", "addr", "show", "wlan0"],
+        [str(ADB), "-s", serial, "shell", "ip", "-o", "-4", "addr", "show", "up", "scope", "global"],
         capture_output=True, text=True, timeout=timeout,
     )
-    match = re.search(r"\binet\s+(\d+(?:\.\d+){3})/", result.stdout)
-    return match.group(1) if match else None
-
-
-def wireless_is_ready(serial):
-    result = subprocess.run(
-        [str(ADB), "-s", serial, "get-state"],
-        capture_output=True, text=True, timeout=5,
-    )
-    return result.returncode == 0 and result.stdout.strip() == "device"
+    if result.returncode:
+        return []
+    addresses = re.findall(r"^\s*\d+:\s+wlan\d+(?:@\S+)?\s+inet\s+(\S+?)/\d+\s",
+                           result.stdout, re.MULTILINE)
+    return list(dict.fromkeys(address for address in addresses if usable_wifi_ipv4(address)))
 
 
 def confirm_wireless(target, expected):
-    if not expected or not wireless_is_ready(target):
-        return False
-    actual = subprocess.run(
-        [str(ADB), "-s", target, "shell", "getprop", "ro.serialno"],
-        capture_output=True, text=True, timeout=5,
-    )
-    if actual.returncode or actual.stdout.strip() != expected:
+    if not expected or read_physical_serial(target) != expected:
         return False
     remember_wireless(target, expected)
     return True
@@ -150,8 +156,13 @@ def remember_wireless(target, expected):
     verified_wireless[target] = {"serial": expected, "address": target}
 
 
-def advertised_wireless_address(expected, timeout=3):
-    """Recover only a known serial's legacy ADB advertisement, never TLS pairing."""
+def tls_instance_matches(instance, expected):
+    return bool(re.fullmatch(rf"adb-{re.escape(expected)}-[A-Za-z0-9]+",
+                             instance.rstrip(".").removesuffix("._adb-tls-connect._tcp")))
+
+
+def advertised_wireless_address(expected, timeout=2, wifi_ips=None):
+    """Use connect advertisements for this serial only; never a pairing service."""
     try:
         result = subprocess.run([str(ADB), "mdns", "services"],
                                 capture_output=True, text=True, timeout=timeout)
@@ -159,17 +170,27 @@ def advertised_wireless_address(expected, timeout=3):
         return None
     if result.returncode:
         return None
+    legacy = None
     for line in result.stdout.splitlines():
         parts = line.split()
-        if len(parts) != 3 or parts[0] != f"adb-{expected}" or parts[1].rstrip(".") != "_adb._tcp":
+        if len(parts) != 3:
             continue
-        host, separator, port = parts[2].rpartition(":")
+        instance, service, target = parts
+        service = service.rstrip(".")
+        is_tls = service == "_adb-tls-connect._tcp" and tls_instance_matches(instance, expected)
+        if not is_tls and not (service == "_adb._tcp" and instance.rstrip(".") == f"adb-{expected}"):
+            continue
+        host, separator, port = target.rpartition(":")
         try:
-            if separator and 1 <= int(port) <= 65535 and ipaddress.ip_address(host).version == 4:
-                return parts[2]
+            valid = separator and 1 <= int(port) <= 65535 and usable_wifi_ipv4(host)
         except ValueError:
             continue
-    return None
+        if not valid or (wifi_ips and host not in wifi_ips):
+            continue
+        if is_tls:
+            return target
+        legacy = target
+    return legacy
 
 
 def read_physical_serial(target, timeout=2):
@@ -216,7 +237,7 @@ def recovery_target(physical_serial, prefer_usb):
             return next((target for target in usb_targets if matches(target)), None)
 
         connected = [device["serial"] for device in devices
-                     if not device["usb"] and ":" in device["serial"]]
+                     if not device["usb"] and is_wireless_target(device["serial"])]
         known = [target for target, record in verified_wireless.items()
                  if record["serial"] == physical_serial]
         for target in sorted(connected, key=lambda serial: serial not in known):
@@ -226,13 +247,12 @@ def recovery_target(physical_serial, prefer_usb):
 
         usb = next((target for target in usb_targets if matches(target)), None)
         try:
-            ip = device_wifi_ip(usb, timeout=timeout()) if usb else None
+            ips = device_wifi_ips(usb, timeout=timeout()) if usb else []
         except (OSError, subprocess.TimeoutExpired):
-            ip = None
+            ips = []
         def candidates():
-            if ip:
-                yield f"{ip}:5555"
-            yield advertised_wireless_address(physical_serial, timeout=timeout())
+            yield advertised_wireless_address(physical_serial, timeout=timeout(), wifi_ips=ips)
+            yield from (f"{ip}:5555" for ip in ips)
             yield from known
 
         seen = set(connected) | other_targets
@@ -254,6 +274,74 @@ def recovery_target(physical_serial, prefer_usb):
         if not prefer_usb:
             wireless_lock.release()
     return None
+
+
+def connect_wireless(target, expected, cancelled):
+    if cancelled():
+        return False
+    try:
+        subprocess.run([str(ADB), "connect", target], capture_output=True, text=True, timeout=3)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return not cancelled() and confirm_wireless(target, expected)
+
+
+def discover_from_usb(usb, wireless_devices, cancelled):
+    expected = read_physical_serial(usb)
+    if not expected or cancelled():
+        return None, ""
+    try:
+        ips = device_wifi_ips(usb)
+    except (OSError, subprocess.TimeoutExpired):
+        ips = []
+    advertised = advertised_wireless_address(expected, wifi_ips=ips)
+    for target in wireless_devices:
+        if cancelled():
+            return None, ""
+        if (tls_instance_matches(target, expected) or target == advertised
+                or target.rpartition(":")[0] in ips
+                or verified_wireless.get(target, {}).get("serial") == expected):
+            if confirm_wireless(target, expected):
+                return target, ""
+    if advertised and connect_wireless(advertised, expected, cancelled):
+        return advertised, ""
+    if not ips:
+        return None, (f"Wi-Fi接続に失敗しました：{advertised}" if advertised
+                      else "デバイスのWi-Fiアドレスを取得できません。")
+
+    try:
+        setting = subprocess.run([str(ADB), "-s", usb, "shell", "getprop", "service.adb.tcp.port"],
+                                 capture_output=True, text=True, timeout=2)
+    except (OSError, subprocess.TimeoutExpired):
+        setting = None
+    port = setting.stdout.strip() if setting is not None and setting.returncode == 0 else ""
+    open_port = port.isascii() and port.isdecimal() and 1 <= int(port) <= 65535
+    targets = [f"{ip}:{port if open_port else '5555'}" for ip in ips]
+    for target in targets:
+        if target != advertised and connect_wireless(target, expected, cancelled):
+            return target, ""
+
+    if setting is not None and setting.returncode == 0 and not open_port and not cancelled():
+        with process_lock:
+            cleanup_streams()
+            in_use = any(state.get("serial") == usb or state.get("physical_serial") == expected
+                         for state in streams.values())
+            if not in_use and expected not in wireless_bootstrap_attempts and not cancelled():
+                # An IP change or another scan must not keep restarting the same unit's adbd.
+                wireless_bootstrap_attempts.add(expected)
+                try:
+                    result = subprocess.run([str(ADB), "-s", usb, "tcpip", "5555"],
+                                            capture_output=True, text=True, timeout=3)
+                except (OSError, subprocess.TimeoutExpired):
+                    result = None
+            else:
+                result = None
+        if result is not None and result.returncode == 0 and not cancelled():
+            monitor_stop.wait(1)
+            for target in targets:
+                if connect_wireless(target, expected, cancelled):
+                    return target, ""
+    return None, f"Wi-Fi接続に失敗しました：{advertised or targets[0]}"
 
 
 def ensure_wireless(discover=True, cancelled=lambda: False):
@@ -311,11 +399,8 @@ def ensure_wireless(discover=True, cancelled=lambda: False):
                 wireless_retry_after[expected] = now + 15
                 target = advertised_wireless_address(expected) or known["address"]
                 try:
-                    if not cancelled():
-                        subprocess.run([str(ADB), "connect", target],
-                                       capture_output=True, text=True, timeout=3)
-                        if confirm_wireless(target, expected):
-                            connected.append(target)
+                    if connect_wireless(target, expected, cancelled):
+                        connected.append(target)
                 except (OSError, subprocess.TimeoutExpired):
                     pass
                 if target not in connected:
@@ -328,55 +413,12 @@ def ensure_wireless(discover=True, cancelled=lambda: False):
 
         if cancelled():
             return usb, None
-        ip_address = device_wifi_ip(usb)
-        if not ip_address:
-            wireless_error = "デバイスのWi-Fiアドレスを取得できません。"
-            return usb, None
-        target = f"{ip_address}:5555"
-        expected = subprocess.run([str(ADB), "-s", usb, "shell", "getprop", "ro.serialno"], capture_output=True, text=True, timeout=5).stdout.strip()
-        if target in wireless_devices and confirm_wireless(target, expected):
+        target, error = discover_from_usb(usb, wireless_devices, cancelled)
+        if target is not None:
             preferred_wireless = target
-            wireless_error = ""
-            return usb, target
-
-        if cancelled():
-            return usb, None
-        subprocess.run(
-            [str(ADB), "connect", target], capture_output=True, text=True, timeout=8
-        )
-        if not wireless_is_ready(target):
-            with process_lock:
-                cleanup_streams()
-                usb_in_use = any(
-                    state.get("serial") == usb and state.get("connection") == "usb"
-                    for state in streams.values()
-                )
-                attempt = (expected, target)
-                if expected and not usb_in_use and attempt not in wireless_bootstrap_attempts and not cancelled():
-                    # Network failure must not repeatedly restart the working USB transport.
-                    wireless_bootstrap_attempts.add(attempt)
-                    tcp_port = subprocess.run(
-                        [str(ADB), "-s", usb, "shell", "getprop", "service.adb.tcp.port"],
-                        capture_output=True, text=True, timeout=5,
-                    )
-                    if tcp_port.returncode == 0 and tcp_port.stdout.strip() != "5555" and not cancelled():
-                        subprocess.run(
-                            [str(ADB), "-s", usb, "tcpip", "5555"],
-                            capture_output=True, text=True, timeout=8,
-                        )
-                        time.sleep(1)
-                        if cancelled():
-                            return usb, None
-                        subprocess.run(
-                            [str(ADB), "connect", target], capture_output=True, text=True, timeout=8
-                        )
-
-        if confirm_wireless(target, expected):
-            preferred_wireless = target
-            wireless_error = ""
-            return usb, target
-        wireless_error = f"Wi-Fi接続に失敗しました：{target}"
-        return usb, None
+        if not cancelled():
+            wireless_error = error
+        return usb, target
 
 
 def discovery_status():
@@ -775,10 +817,14 @@ def scrcpy_environment():
 
 
 def projection_settings(options, connection):
-    # Resolve the real ADB transport first: client fields cannot downgrade USB.
     if connection == "usb":
-        return {"resolution": "0", "frame_rate": "60", "audio": "both",
-                "video_bit_rate": "20M", "audio_bit_rate": "256k"}
+        resolution = str(options.get("usb_resolution", "1280"))
+        frame_rate = str(options.get("usb_frame_rate", "60"))
+        bitrates = {"1280": "4M", "1600": "6M", "1920": "8M"}
+        if resolution not in bitrates or frame_rate not in {"30", "60"}:
+            raise ValueError("設定値が正しくありません。")
+        return {"resolution": resolution, "frame_rate": frame_rate, "audio": "both",
+                "video_bit_rate": bitrates[resolution], "audio_bit_rate": "256k"}
     resolution = str(options.get("resolution", "1280"))
     frame_rate = str(options.get("frame_rate", "30"))
     audio = options.get("audio", "both")
@@ -905,8 +951,9 @@ def start_scrcpy(options, *, recovery=None):
     serial = resolve_target(requested_target)
     if not serial:
         raise RuntimeError("接続可能なデバイスが見つかりません。")
-    connection = "wireless" if ":" in serial else "usb"
-    settings = projection_settings(options, connection)
+    connection = "wireless" if is_wireless_target(serial) else "usb"
+    # An automatic fallback has no fresh USB quality choice.
+    settings = projection_settings({} if recovery is not None and connection == "usb" else options, connection)
     resolution = settings["resolution"]
     audio = settings["audio"]
     physical_result = subprocess.run(
@@ -1153,6 +1200,13 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_json(400, {"error": str(error)})
 
 
+class LoopbackHTTPServer(ThreadingHTTPServer):
+    def server_bind(self):
+        # A numeric loopback listener should not depend on reverse DNS.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 def main():
     if not shutil.which(str(SCRCPY)) or not shutil.which(str(ADB)):
         raise SystemExit("scrcpy v4.0 が見つかりません。")
@@ -1161,7 +1215,7 @@ def main():
     if os.environ.get("AURA_CONTROL_AUTO_WIFI", "1") != "0":
         threading.Thread(target=monitor_wireless, daemon=True).start()
     threading.Thread(target=monitor_projection_recovery, daemon=True).start()
-    server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    server = LoopbackHTTPServer(("127.0.0.1", PORT), Handler)
     print(f"投影コントロール: http://127.0.0.1:{PORT}")
     try:
         server.serve_forever()

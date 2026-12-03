@@ -93,17 +93,17 @@ globalThis.AuraLanguageCatalog = {
       "💻 输出",
       "💻 Output"
     ],
-    "USB 等級": [
-      "USB 等级",
-      "USB preset"
+    "USB 投影": [
+      "USB 投屏",
+      "USB casting"
     ],
-    "最高（自動設定）": [
-      "最高（自动设置）",
-      "Maximum (automatic)"
+    "フレームレート上限": [
+      "帧率上限",
+      "Frame rate cap"
     ],
-    "端末の元解像度・60fps上限・映像20Mbps・音声256kbps。発熱と消費電力は増加します。": [
-      "设备原始分辨率、最高 60fps、视频 20Mbps、音频 256kbps。发热和功耗会增加。",
-      "Native resolution, up to 60fps, video 20Mbps, audio 256kbps. Heat and power use will increase."
+    "初期設定：800p・60fps。録画にもこの設定を使います。解像度はAURA（16:10）の目安です。高い設定ほど発熱しやすくなります。": [
+      "默认 800p、60fps。录像也使用所选规格。分辨率为 AURA（16:10）的参考值；规格越高，越容易发热。",
+      "Default: 800p at 60fps. Recording uses the selected settings. Resolution assumes AURA's 16:10 aspect ratio. Higher settings can increase heat."
     ],
     "🎧＋💻（PC音声は同時に1台のみ）": [
       "🎧＋💻（电脑同时只播放一台设备的声音）",
@@ -117,13 +117,13 @@ globalThis.AuraLanguageCatalog = {
       "分辨率为 AURA（16:10）的参考值。开启录画后使用原始分辨率、最高 60fps、20Mbps；发热与数据量会增加。",
       "Resolution estimates use AURA's 16:10 format. Recording uses native resolution, up to 60fps and 20Mbps; heat and traffic increase."
     ],
-    "録画：MP4 / H.264。端末から取得したフレームレートのまま保存します（60fps上限）。停止後の変換はありません。": [
-      "录画：MP4 / H.264，保留设备实际送出的帧率（最高 60fps），停止后不再转换。",
-      "Recording: MP4 / H.264, preserving received frame timing (up to 60fps). No conversion after stopping."
+    "録画：MP4 / H.264。端末から取得したフレームレートのまま保存します。停止後の変換はありません。": [
+      "录画：MP4 / H.264，保留设备实际送出的帧率，停止后不再转换。",
+      "Recording: MP4 / H.264, preserving the received frame timing. No conversion after stopping."
     ],
-    "MP4 / H.264・元解像度・60fps上限。停止すると録画フォルダに直接保存します。": [
-      "MP4 / H.264、原始分辨率、最高 60fps。停止后直接保存到录像目录。",
-      "MP4 / H.264, native resolution, up to 60fps. Stop to finalize the file in the recordings folder."
+    "MP4 / H.264。停止すると録画フォルダに直接保存します。": [
+      "MP4 / H.264。停止后直接保存到录像目录。",
+      "MP4 / H.264. Stop to finalize the file in the recordings folder."
     ],
     "前面": [
       "置顶",
