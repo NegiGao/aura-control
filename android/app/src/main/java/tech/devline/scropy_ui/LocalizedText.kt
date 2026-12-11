@@ -89,3 +89,45 @@ internal fun LanguageSelector(modifier: Modifier = Modifier) {
         }
     }
 }
+
+@Composable
+@OptIn(ExperimentalLayoutApi::class)
+internal fun PuckEditionSelector(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(
+            imageVector = AuraIcons.Glasses,
+            contentDescription = uiText("端末モード"),
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(18.dp),
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            PuckEditionMode.entries.forEach { mode ->
+                val interactionSource = remember { MutableInteractionSource() }
+                val selected = PuckEditionState.current.value == mode
+                val selectedBg = if (mode == PuckEditionMode.USER) Color(0x2816C98D) else MaterialTheme.colorScheme.primaryContainer
+                val selectedFg = if (mode == PuckEditionMode.USER) Color(0xFF16C98D) else MaterialTheme.colorScheme.onPrimaryContainer
+                FilterChip(
+                    selected = selected,
+                    onClick = { PuckEditionState.select(context, mode) },
+                    label = { Text(uiText(mode.label), style = MaterialTheme.typography.labelLarge) },
+                    interactionSource = interactionSource,
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = selectedBg,
+                        selectedLabelColor = selectedFg,
+                    ),
+                    modifier = Modifier
+                        .heightIn(min = 44.dp)
+                        .auraPressScale(interactionSource),
+                )
+            }
+        }
+    }
+}

@@ -8,27 +8,42 @@ import org.junit.Test
 
 class AuraCommandsTest {
     @Test fun worksetLaunchesExactlyFiveAppsInTheRequestedOrder() {
-        val action = AuraCommands.controls.last()
-        assertEquals("Gmail・Docs・YouTube・フォト・Maps 2D", action.label)
-        val launches = action.command.split("; ")
+        val publicWorkset = AuraCommands.controls.last()
+        assertEquals("Gmail・Docs・YouTube・フォト・Maps 2D", publicWorkset.label)
+        val launches = publicWorkset.command.split("; ")
         assertEquals(5, launches.size)
-        listOf("com.google.android.gm/", "com.google.android.apps.docs.editors.docs/",
-            "com.google.android.apps.youtube.xr/", "-p com.google.android.apps.photos",
-            "com.google.android.apps.maps/").forEachIndexed { index, target ->
+        listOf(
+            "com.google.android.gm/",
+            "com.google.android.apps.docs.editors.docs/",
+            "com.google.android.apps.youtube.xr/",
+            "-p com.google.android.apps.photos",
+            "com.google.android.apps.maps/",
+        ).forEachIndexed { index, target ->
             assertTrue(launches[index].contains(target))
         }
         assertTrue(launches[3].contains("android.intent.category.LAUNCHER"))
     }
-    @Test fun appPanelKeepsYoutubeAndMaps2dBeforeTheThreeWayXrGroup() {
-        assertEquals(listOf("YouTube XR", "Google Maps 2D", "初回ガイド", "東京タワー", "竹芝ポートシティ"),
-            AuraCommands.appPanelActions.take(5).map { it.label })
-        assertEquals(AuraCommands.apps.take(2), AuraCommands.appPanelActions.take(2))
-        assertEquals(AuraCommands.mapsXrGuide, AuraCommands.appPanelActions[2].command)
-        assertEquals(AuraCommands.quickDestinations.subList(1, 3), AuraCommands.appPanelActions.subList(3, 5))
-        assertEquals(AuraCommands.apps.drop(3), AuraCommands.appPanelActions.drop(5))
-        assertEquals(listOf("XREAL 日本公式", "東京スカイツリー"), AuraCommands.shortcutDestinations.map { it.label })
+
+    @Test fun appPanelIncludesAllWebAppsWithoutDuplicateShortcuts() {
+        assertEquals(
+            listOf("通常起動", "初回ガイド", "東京タワー", "竹芝ポートシティ", "東京スカイツリー"),
+            AuraCommands.mapsXrGroupActions.map { it.label },
+        )
+        assertEquals(
+            listOf(
+                "YouTube XR",
+                "Google Maps 2D",
+                "Google Maps XR",
+                "Gemini",
+                "Chrome",
+            ),
+            AuraCommands.apps.map { it.label },
+        )
+        // Skytree lives inside Maps XR group, so Shortcuts keeps only XREAL website.
+        assertEquals(listOf("XREAL 日本公式"), AuraCommands.shortcutDestinations.map { it.label })
         assertEquals(AuraCommands.controls.first { it.label == "全APPを閉じる" }, AuraCommands.closeAllApps)
     }
+
     @Test fun shortcutOrderAndWebsiteMatchTheRequestedDestinations() {
         assertEquals(listOf("XREAL 日本公式", "東京タワー", "竹芝ポートシティ", "東京スカイツリー"),
             AuraCommands.quickDestinations.map { it.label })
@@ -36,31 +51,34 @@ class AuraCommandsTest {
             AuraCommands.quickDestinations[0].command)
     }
 
-    @Test fun destinationSearchIsExplicitlyBoundToMapsXr() {
+    @Test fun destinationSearchIsExplicitlyBoundToMapsXrWithUserFallback() {
         listOf("東京タワー", "東京ポートシティ竹芝", "東京スカイツリー").forEachIndexed { index, query ->
             val command = AuraCommands.quickDestinations[index + 1].command
             assertTrue(command.contains("-n com.google.android.apps.immersiveviewxr/.ImmersiveViewXrActivity"))
             assertTrue(command.contains("-a android.intent.action.VIEW"))
             assertTrue(command.contains("geo:0,0?q=${URLEncoder.encode(query, "UTF-8")}"))
+            assertTrue(command.contains("-p com.google.android.apps.immersiveviewxr"))
             assertFalse(command.contains("com.google.android.apps.maps/"))
         }
     }
 
     @Test fun placeSearchEncodesQuotesAndShellCharacters() {
         val command = AuraCommands.mapsXrSearch("a'b; & 東京")
-        assertTrue(command.endsWith("'geo:0,0?q=a%27b%3B+%26+%E6%9D%B1%E4%BA%AC'"))
+        assertTrue(command.contains("'geo:0,0?q=a%27b%3B+%26+%E6%9D%B1%E4%BA%AC'"))
     }
 
     @Test(expected = IllegalArgumentException::class)
     fun placeSearchRejectsEmptyQuery() { AuraCommands.mapsXrSearch(" ") }
 
-    @Test fun dimmingUsesTheCalibratedSystemUiManager() {
+    @Test fun dimmingUsesCalibratedBroadcastForDevAndMacro1ForUser() {
         listOf("1.0", "0.7", "0.5", "0.3", "0.1").forEachIndexed { level, alpha ->
+            val command = AuraCommands.transparency(level)
             assertEquals(
                 "su 0 am broadcast -a com.android.systemui.xr.SET_PASSTHROUGH_DIMMING_ALPHA -p com.android.systemui --ef com.android.systemui.xr.PASSTHROUGH_OPACITY $alpha",
-                AuraCommands.transparency(level),
+                command,
             )
         }
+        assertEquals("input keyevent KEYCODE_MACRO_1", AuraCommands.transparencyCycleCommand)
     }
 
     @Test(expected = IllegalArgumentException::class)
@@ -69,18 +87,32 @@ class AuraCommandsTest {
     @Test(expected = IllegalArgumentException::class)
     fun dimmingRejectsLevelsAboveFour() { AuraCommands.transparency(99) }
 
-    @Test fun controllerCommandsAreBoundedAndSafe() {
-        assertEquals(
-            listOf(
-                "YouTube XR",
-                "Google Maps 2D",
-                "Google Maps XR",
-                "Gemini",
-            ),
-            AuraCommands.apps.map { it.label },
-        )
-        assertTrue(AuraCommands.apps.first { it.label == "Gemini" }.command.startsWith("su 0 "))
+    @Test fun controllerCommandsUseVerifiedUserBuildFallbacks() {
+        assertEquals("input keyevent KEYCODE_BACK", AuraCommands.backCommand)
+        assertTrue(AuraCommands.launcherCommand.contains("su 0 am broadcast -a SYSTEM_INTENT_ACTION_LAUNCHER"))
+        assertTrue(AuraCommands.launcherCommand.contains("input keyevent KEYCODE_ALL_APPS"))
+        assertTrue(AuraCommands.recenterCommand.contains("su 0 am broadcast -a ix.moohan.sysui.KEYBOARD_SHORTCUT --es SHORTCUT RECENTER"))
+        assertTrue(AuraCommands.recenterCommand.contains("input keycombination KEYCODE_META_LEFT KEYCODE_R"))
+        assertTrue(AuraCommands.apps.first { it.label == "Gemini" }.command.contains("su 0 am start"))
+        assertTrue(AuraCommands.apps.first { it.label == "Gemini" }.command.contains("KEYCODE_ASSIST"))
         assertEquals("su 0 cmd media_session volume --stream 3 --set 15", AuraCommands.mediaVolume(99))
+        assertEquals("input keyevent KEYCODE_VOLUME_DOWN", AuraCommands.volumeDownCommand)
+        assertEquals("input keyevent KEYCODE_VOLUME_UP", AuraCommands.volumeUpCommand)
+        assertTrue(AuraCommands.mapsXrNormal.startsWith("if su 0 true"))
+        assertTrue(AuraCommands.mapsXrNormal.contains("-p com.google.android.apps.immersiveviewxr"))
         assertTrue(AuraCommands.openUrl("example.com/a'b").contains("'\\''"))
+    }
+
+    @Test fun puckEditionModeResolvesAutoAndManualOverrides() {
+        assertFalse(resolveEffectiveUserMode(PuckEditionMode.AUTO, true))
+        assertTrue(resolveEffectiveUserMode(PuckEditionMode.AUTO, false))
+        assertFalse(resolveEffectiveUserMode(PuckEditionMode.AUTO, null))
+        assertTrue(resolveEffectiveUserMode(PuckEditionMode.USER, true))
+        assertFalse(resolveEffectiveUserMode(PuckEditionMode.USER_DEBUG, false))
+        assertEquals(false, parseRootProbeOutput("TYPE=user MODE=USER"))
+        assertEquals(false, parseRootProbeOutput("TYPE=user MODE=ROOT"))
+        assertEquals(true, parseRootProbeOutput("TYPE=userdebug MODE=ROOT"))
+        assertEquals(false, parseRootProbeOutput("TYPE=userdebug MODE=USER"))
+        assertEquals(null, parseRootProbeOutput(""))
     }
 }

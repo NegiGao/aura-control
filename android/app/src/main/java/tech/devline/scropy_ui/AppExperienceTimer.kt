@@ -22,12 +22,16 @@ internal val experienceApps = listOf(
 
 internal fun experienceAppForCommand(command: String): ExperienceApp? {
     val label = AuraCommands.apps.firstOrNull { it.command == command }?.label
-    if (label != null) return experienceApps.first { it.label == label }
+    if (label != null) return experienceApps.firstOrNull { it.label == label }
     return when {
-        command == AuraCommands.mapsXrGuide || AuraCommands.quickDestinations.drop(1).any { it.command == command } ->
+        command == AuraCommands.mapsXrGuide ||
+            command == AuraCommands.mapsXrNormal ||
+            AuraCommands.quickDestinations.drop(1).any { it.command == command } ->
             experienceApps.first { it.label == "Google Maps XR" }
-        command == AuraCommands.quickDestinations.first().command -> experienceApps.last()
-        command == AuraCommands.controls.last().command -> experienceApps.first()
+        command == AuraCommands.quickDestinations.first().command ||
+            command.contains("com.android.chrome") ->
+            experienceApps.first { it.label == "Chrome" }
+        command == AuraCommands.worksetPublicCommand -> experienceApps.first { it.label == "YouTube XR" }
         else -> null
     }
 }

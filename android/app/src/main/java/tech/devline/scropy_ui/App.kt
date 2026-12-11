@@ -13,6 +13,7 @@ class App : Application() {
         writeDiag("App.onCreate: started, SDK=${android.os.Build.VERSION.SDK_INT}")
         super.onCreate()
         UiLanguageState.load(this)
+        PuckEditionState.load(this)
         writeDiag("App.onCreate: finished")
     }
 

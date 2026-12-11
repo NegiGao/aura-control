@@ -23,11 +23,10 @@ android {
         applicationId = "dev.negigao.auracontrol.publicapp"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.56-public"
+        versionCode = 11
+        versionName = "0.61-public"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-
     }
 
     buildTypes {
@@ -48,6 +47,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 

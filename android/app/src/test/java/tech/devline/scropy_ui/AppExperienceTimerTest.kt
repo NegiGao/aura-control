@@ -8,7 +8,10 @@ class AppExperienceTimerTest {
 
     @Test fun eachExperienceHasThePlannedBudget() {
         assertEquals(listOf(120, 30, 150, 60, 60), experienceApps.map { it.seconds })
-        AuraCommands.apps.forEach { assertEquals(it.label, experienceAppForCommand(it.command)?.label) }
+        experienceApps.forEach { exp ->
+            val action = AuraCommands.apps.first { it.label == exp.label }
+            assertEquals(exp.label, experienceAppForCommand(action.command)?.label)
+        }
     }
 
     @Test fun successfulSwitchStartsAnIndependentCountdown() {

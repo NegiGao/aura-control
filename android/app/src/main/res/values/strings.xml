@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Aura Control Public</string>
+    <string name="app_name">Aura Control</string>
     <string name="connect_title">Android 端末に接続</string>
     <string name="host_hint">端末の IP アドレス（例：192.168.1.5）</string>
     <string name="port_hint">ADB ポート（通常 5555）</string>

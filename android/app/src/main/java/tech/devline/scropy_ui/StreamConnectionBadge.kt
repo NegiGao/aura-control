@@ -65,6 +65,7 @@ internal fun StreamConnectionBadge(
     puckTemperature: String? = null,
     puckBattery: PuckBattery? = null,
     puckNetworkOnline: Boolean? = null,
+    editionBadge: String? = null,
 ) {
     val telemetry = parseStreamTelemetry(connectionStatus, videoRates, puckTemperature)
     val isLive = connectionStatus.contains("接続中")
@@ -119,7 +120,7 @@ internal fun StreamConnectionBadge(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                // Connection + Resolution
+                // Connection + Resolution + subtle USER edition tag
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -129,6 +130,25 @@ internal fun StreamConnectionBadge(
                         pulsing = isLive || !isFailed,
                         size = 5.dp,
                     )
+                    if (!editionBadge.isNullOrBlank()) {
+                        val badgeAccent = if (editionBadge == "USER") Color(0xFF16C98D) else AuraCyanDark
+                        Surface(
+                            shape = RoundedCornerShape(4.dp),
+                            color = badgeAccent.copy(alpha = 0.16f),
+                            border = BorderStroke(0.8.dp, badgeAccent.copy(alpha = 0.85f)),
+                        ) {
+                            androidx.compose.material3.Text(
+                                text = editionBadge,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 8.5.sp,
+                                    lineHeight = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                ),
+                                color = badgeAccent,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                            )
+                        }
+                    }
                     androidx.compose.material3.Text(
                         text = statusParts,
                         modifier = Modifier
@@ -291,6 +311,7 @@ internal fun StreamToolbar(
     puckTemperature: String? = null,
     puckBattery: PuckBattery? = null,
     puckNetworkOnline: Boolean? = null,
+    editionBadge: String? = null,
     showBadge: Boolean = true,
     onToggleControls: () -> Unit,
 ) {
@@ -334,15 +355,15 @@ internal fun StreamToolbar(
                                 contentColor = timerInk,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
+                                    .heightIn(min = 30.dp)
                                     .graphicsLayer { alpha = pulseAlpha }
                                     .testTag("stream-timer-start")
                                     .semantics { stateDescription = "${uiText("体験 残り")} ${timer.text}" },
                             ) {
-                                Column(
-                                    Modifier.padding(4.dp).testTag("stream-total-timer"),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center,
+                                Row(
+                                    Modifier.padding(horizontal = 6.dp, vertical = 3.dp).testTag("stream-total-timer"),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
                                         timer.text,
@@ -366,10 +387,10 @@ internal fun StreamToolbar(
                                         } ?: "APP --:--"
                                     },
                             ) {
-                                Box(Modifier.padding(4.dp), contentAlignment = Alignment.Center) {
+                                Box(Modifier.padding(vertical = 1.dp, horizontal = 4.dp), contentAlignment = Alignment.Center) {
                                     Text(
                                         appCountdown?.display(now)?.text ?: "--:--",
-                                        style = MaterialTheme.typography.labelLarge.merge(TabularMonoStyle),
+                                        style = MaterialTheme.typography.labelMedium.merge(TabularMonoStyle),
                                         maxLines = 1,
                                     )
                                 }
@@ -429,6 +450,7 @@ internal fun StreamToolbar(
                 puckTemperature = puckTemperature,
                 puckBattery = puckBattery,
                 puckNetworkOnline = puckNetworkOnline,
+                editionBadge = editionBadge,
             )
         }
     }

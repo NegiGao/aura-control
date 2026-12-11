@@ -799,12 +799,54 @@ fun DeviceListScreen(
                                 modifier = Modifier.size(21.dp),
                             )
                         }
-                        Text(
-                            "Aura Control Public",
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        val selectedEdition = PuckEditionState.current.value
+                        val badgeLabel = when (selectedEdition) {
+                            PuckEditionMode.USER -> "USER"
+                            PuckEditionMode.USER_DEBUG -> "DEV"
+                            PuckEditionMode.AUTO -> null
+                        }
+                        val badgeColor = when (selectedEdition) {
+                            PuckEditionMode.USER -> Color(0xFF16C98D)
+                            PuckEditionMode.USER_DEBUG -> AuraCyanDark
+                            PuckEditionMode.AUTO -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                        Column {
+                            Text(
+                                "Aura Control",
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                if (badgeLabel != null) {
+                                    Surface(
+                                        shape = RoundedCornerShape(4.dp),
+                                        color = badgeColor.copy(alpha = 0.16f),
+                                        border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.8f)),
+                                    ) {
+                                        androidx.compose.material3.Text(
+                                            text = badgeLabel,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 9.5.sp,
+                                                lineHeight = 11.sp,
+                                                letterSpacing = 0.6.sp,
+                                            ),
+                                            color = badgeColor,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                        )
+                                    }
+                                }
+                                androidx.compose.material3.Text(
+                                    text = "v${BuildConfig.VERSION_NAME}",
+                                    style = MaterialTheme.typography.labelSmall.merge(TabularMonoStyle),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
                     }
                 },
                 actions = {
@@ -863,6 +905,19 @@ fun DeviceListScreen(
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
+                Spacer(Modifier.height(6.dp))
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    androidx.compose.material3.Text(
+                        text = "v${BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.labelSmall.merge(TabularMonoStyle),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                    )
+                }
                 Spacer(Modifier.height(20.dp))
                 Surface(
                     shape = MaterialTheme.shapes.medium,
@@ -1431,6 +1486,25 @@ fun ChooseTransportScreen(onBack: () -> Unit, onWifi: () -> Unit, onUsb: () -> U
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp),
                     )
+                }
+            }
+            Spacer(Modifier.height(22.dp))
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        "端末モード",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    PuckEditionSelector(Modifier.fillMaxWidth())
                 }
             }
         }
