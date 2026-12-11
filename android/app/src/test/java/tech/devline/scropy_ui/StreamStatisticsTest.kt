@@ -94,4 +94,49 @@ class StreamStatisticsTest {
         assertEquals("Wi-Fi 接続失敗", streamConnectionStatus(false, false, true))
         assertEquals("受信 — fps / 映像 — Mbps", WAITING_VIDEO_RATES)
     }
+
+    @Test fun telemetryParserSeparatesResolutionRatesTemperatureAndWarnings() {
+        val warning = "音声転送が停止しました。映像と AURA の音声は継続します。"
+        val parsed = parseStreamTelemetry(
+            "USB 接続中",
+            "1280 × 800\n受信 59.8fps / 映像 2.43Mbps\n$warning",
+            "Puck 41°C",
+        )
+        assertEquals("USB 接続中", parsed.statusLine)
+        assertEquals("1280×800", parsed.resolution)
+        assertEquals("59.8 fps", parsed.fpsLabel)
+        assertEquals("2.43 Mbps", parsed.bitrateLabel)
+        assertEquals(warning, parsed.warning)
+        assertEquals(41, parsed.puckDegreesC)
+
+        val waiting = parseStreamTelemetry("Wi-Fi 接続中", "— × —\n$WAITING_VIDEO_RATES", "Puck —")
+        assertEquals("— fps", waiting.fpsLabel)
+        assertEquals("— Mbps", waiting.bitrateLabel)
+        assertNull(waiting.puckDegreesC)
+    }
+
+    @Test fun puckBatteryAndNetworkParsersHandleValidAndEmptyOutputs() {
+        val batt = parsePuckBattery(
+            """
+            Current Battery Service state:
+              AC powered: false
+              USB powered: true
+              status: 2
+              level: 84
+              scale: 100
+            """.trimIndent(),
+        )
+        assertEquals(PuckBattery(84, true), batt)
+        assertEquals(PuckBattery(50, false), parsePuckBattery("level: 50\nscale: 100\nstatus: 3"))
+        assertNull(parsePuckBattery(""))
+
+        assertEquals(
+            true,
+            parsePuckNetworkOnline(
+                "1: lo inet 127.0.0.1/8 scope host lo\n16: wlan0 inet 192.168.1.42/24 brd 192.168.1.255",
+            ),
+        )
+        assertEquals(false, parsePuckNetworkOnline("1: lo inet 127.0.0.1/8 scope host lo"))
+        assertNull(parsePuckNetworkOnline(""))
+    }
 }

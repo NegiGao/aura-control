@@ -13,31 +13,61 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import tech.devline.scropy_ui.LocalizedText as Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -52,7 +82,18 @@ import tech.devline.scropy_ui.adb.AdbConnection
 import tech.devline.scropy_ui.adb.AdbPairing
 import tech.devline.scropy_ui.adb.savedDeviceSerial
 import tech.devline.scropy_ui.adb.requireSavedSerial
+import tech.devline.scropy_ui.ui.components.AuraIcons
+import tech.devline.scropy_ui.ui.motion.AuraMotion
+import tech.devline.scropy_ui.ui.motion.LiveStatusDot
+import tech.devline.scropy_ui.ui.motion.auraPressScale
+import tech.devline.scropy_ui.ui.motion.auraScreenTransition
+import tech.devline.scropy_ui.ui.motion.rememberReducedMotion
+import tech.devline.scropy_ui.ui.theme.AuraCyanDark
+import tech.devline.scropy_ui.ui.theme.AuraInkDark
+import tech.devline.scropy_ui.ui.theme.AuraLiveGreen
+import tech.devline.scropy_ui.ui.theme.AuraSpatialBlue
 import tech.devline.scropy_ui.ui.theme.ScropyTheme
+import tech.devline.scropy_ui.ui.theme.TabularMonoStyle
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.Socket
@@ -60,17 +101,6 @@ import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.text.ClickableText
-import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.withStyle
-import kotlinx.coroutines.coroutineScope
 
 // --- Navigation model ---------------------------------------------------------
 
@@ -464,50 +494,70 @@ fun AppNavHost(
 ) {
     val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
+    val reducedMotion = rememberReducedMotion()
 
     var stack by remember { mutableStateOf(listOf<Screen>(Screen.DeviceList)) }
+    var forwardNav by remember { mutableStateOf(true) }
     val current = stack.last()
 
-    fun push(s: Screen) { stack = stack + s }
-    fun pop() { if (stack.size > 1) stack = stack.dropLast(1) }
-    fun popToRoot() { stack = listOf(Screen.DeviceList) }
+    fun push(s: Screen) {
+        forwardNav = true
+        stack = stack + s
+    }
+    fun pop() {
+        if (stack.size > 1) {
+            forwardNav = false
+            stack = stack.dropLast(1)
+        }
+    }
+    fun popToRoot() {
+        forwardNav = false
+        stack = listOf(Screen.DeviceList)
+    }
 
     BackHandler(enabled = stack.size > 1) { pop() }
 
-    when (val s = current) {
-        Screen.DeviceList -> DeviceListScreen(
-            prefs = prefs,
-            onNewConnection = { push(Screen.ChooseTransport) },
-            onLaunchStream = onLaunchStream,
-            onOpenShell = { conn, label -> push(Screen.ShellTerminal(conn, label)) },
-        )
-        Screen.ChooseTransport -> ChooseTransportScreen(
-            onBack = ::pop,
-            onWifi = { push(Screen.WifiConnect) },
-            onUsb = { push(Screen.UsbConnect) },
-        )
-        Screen.WifiConnect -> WifiConnectScreen(
-            prefs = prefs,
-            onBack = ::pop,
-            onLaunchStream = { host, port, serial -> onLaunchStream(host, port, serial); popToRoot() },
-            onOpenShell = { conn, label -> push(Screen.ShellTerminal(conn, label)) },
-        )
-        Screen.UsbConnect -> UsbConnectScreen(
-            prefs = prefs,
-            onLaunchWifiStream = { host, port, serial -> onLaunchStream(host, port, serial); popToRoot() },
-            onBack = ::pop,
-            onLaunchUsbStream = { device, quality, frameRate ->
-                onLaunchUsbStream(device, quality, frameRate)
-                popToRoot()
-            },
-            onOpenShell = { conn, label -> push(Screen.ShellTerminal(conn, label)) },
-            onRequestUsbPermission = onRequestUsbPermission,
-        )
-        is Screen.ShellTerminal -> ShellTerminalScreen(
-            conn = s.conn,
-            label = s.label,
-            onDisconnect = { runCatching { s.conn.close() }; pop() },
-        )
+    AnimatedContent(
+        targetState = current,
+        transitionSpec = { auraScreenTransition(forward = forwardNav, reducedMotion = reducedMotion) },
+        contentKey = { it::class },
+        label = "aura-nav-host",
+    ) { s ->
+        when (s) {
+            Screen.DeviceList -> DeviceListScreen(
+                prefs = prefs,
+                onNewConnection = { push(Screen.ChooseTransport) },
+                onLaunchStream = onLaunchStream,
+                onOpenShell = { conn, label -> push(Screen.ShellTerminal(conn, label)) },
+            )
+            Screen.ChooseTransport -> ChooseTransportScreen(
+                onBack = ::pop,
+                onWifi = { push(Screen.WifiConnect) },
+                onUsb = { push(Screen.UsbConnect) },
+            )
+            Screen.WifiConnect -> WifiConnectScreen(
+                prefs = prefs,
+                onBack = ::pop,
+                onLaunchStream = { host, port, serial -> onLaunchStream(host, port, serial); popToRoot() },
+                onOpenShell = { conn, label -> push(Screen.ShellTerminal(conn, label)) },
+            )
+            Screen.UsbConnect -> UsbConnectScreen(
+                prefs = prefs,
+                onLaunchWifiStream = { host, port, serial -> onLaunchStream(host, port, serial); popToRoot() },
+                onBack = ::pop,
+                onLaunchUsbStream = { device, quality, frameRate ->
+                    onLaunchUsbStream(device, quality, frameRate)
+                    popToRoot()
+                },
+                onOpenShell = { conn, label -> push(Screen.ShellTerminal(conn, label)) },
+                onRequestUsbPermission = onRequestUsbPermission,
+            )
+            is Screen.ShellTerminal -> ShellTerminalScreen(
+                conn = s.conn,
+                label = s.label,
+                onDisconnect = { runCatching { s.conn.close() }; pop() },
+            )
+        }
     }
 }
 
@@ -522,48 +572,144 @@ private fun QualitySelector(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier) {
-        Text("画質", style = MaterialTheme.typography.titleSmall)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                AuraIcons.Display,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp),
+            )
+            Text("画質", style = MaterialTheme.typography.titleSmall)
+        }
+        Spacer(Modifier.height(3.dp))
         Text(
             "AURA（16:10）の目安：800p＝1280×800、1000p＝1600×1000、1200p＝1920×1200。端末により実際のサイズは異なります。滑らかは低ビットレート・60fps向けです。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Row(
-            Modifier.fillMaxWidth().padding(top = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Modifier.fillMaxWidth().padding(top = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             StreamQuality.entries.forEach { option ->
-                FilterChip(
-                    selected = quality == option,
+                val interactionSource = remember { MutableInteractionSource() }
+                val selected = quality == option
+                val optionIcon = when (option) {
+                    StreamQuality.SMOOTH -> AuraIcons.Bolt
+                    StreamQuality.LOW -> AuraIcons.TierLow
+                    StreamQuality.MEDIUM -> AuraIcons.TierMid
+                    StreamQuality.HIGH -> AuraIcons.TierHigh
+                }
+                val bitrateHint = when (option) {
+                    StreamQuality.SMOOTH -> "2.5M"
+                    StreamQuality.LOW -> "4M"
+                    StreamQuality.MEDIUM -> "6M"
+                    StreamQuality.HIGH -> "8M"
+                }
+                Surface(
                     onClick = { onQualityChange(option) },
-                    label = {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(option.label)
-                            Text(option.resolutionLabel, style = MaterialTheme.typography.bodySmall)
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                )
+                    interactionSource = interactionSource,
+                    shape = MaterialTheme.shapes.small,
+                    color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                    contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                    border = BorderStroke(
+                        width = if (selected) 1.5.dp else 1.dp,
+                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 66.dp)
+                        .auraPressScale(interactionSource),
+                ) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Icon(
+                            imageVector = optionIcon,
+                            contentDescription = null,
+                            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            option.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        androidx.compose.material3.Text(
+                            text = "${option.resolutionLabel}·$bitrateHint",
+                            style = MaterialTheme.typography.labelSmall.merge(TabularMonoStyle).copy(fontSize = 10.sp),
+                            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
             }
         }
-        Spacer(Modifier.height(10.dp))
-        Text("フレームレート", style = MaterialTheme.typography.titleSmall)
+        Spacer(Modifier.height(14.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                AuraIcons.Gauge,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp),
+            )
+            Text("フレームレート", style = MaterialTheme.typography.titleSmall)
+        }
+        Spacer(Modifier.height(3.dp))
         Text(
             "60fpsは滑らか、30fpsは発熱と消費電力を抑えます。実際のフレームレートは端末と接続状態により変動します。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Row(
-            Modifier.fillMaxWidth().padding(top = 6.dp),
+            Modifier.fillMaxWidth().padding(top = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             StreamFrameRate.entries.forEach { option ->
-                FilterChip(
-                    selected = frameRate == option,
+                val interactionSource = remember { MutableInteractionSource() }
+                val selected = frameRate == option
+                val fpsIcon = if (option == StreamFrameRate.FPS_60) AuraIcons.Bolt else AuraIcons.Eco
+                Surface(
                     onClick = { onFrameRateChange(option) },
-                    label = { Text(option.label) },
-                    modifier = Modifier.weight(1f),
-                )
+                    interactionSource = interactionSource,
+                    shape = MaterialTheme.shapes.small,
+                    color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                    contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                    border = BorderStroke(
+                        width = if (selected) 1.5.dp else 1.dp,
+                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .auraPressScale(interactionSource),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = fpsIcon,
+                            contentDescription = null,
+                            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(option.label, style = MaterialTheme.typography.labelLarge.merge(TabularMonoStyle))
+                    }
+                }
             }
         }
     }
@@ -579,10 +725,11 @@ fun DeviceListScreen(
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    val reducedMotion = rememberReducedMotion()
+    val snackbarHostState = remember { SnackbarHostState() }
     var devices by remember { mutableStateOf(loadDevices(prefs)) }
     var connectingId by remember { mutableStateOf<String?>(null) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
-    var pendingConn by remember { mutableStateOf<AdbConnection?>(null) }
     var showInfoDialog by remember { mutableStateOf(false) }
     var showLicenses by remember { mutableStateOf(false) }
     var editingDevice by remember { mutableStateOf<SavedDevice?>(null) }
@@ -607,48 +754,159 @@ fun DeviceListScreen(
         prefs.edit().putString(KEY_STREAM_FRAME_RATE, value.name).apply()
     }
 
+    fun deleteWithUndo(device: SavedDevice) {
+        val previous = devices
+        deleteDevice(prefs, device.id)
+        devices = loadDevices(prefs)
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result = snackbarHostState.showSnackbar(
+                message = "${uiText("削除しました")} · ${device.model ?: device.name}",
+                actionLabel = uiText("元に戻す"),
+                duration = SnackbarDuration.Short,
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                persistDevices(prefs, previous)
+                devices = loadDevices(prefs)
+            }
+        }
+    }
+
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
-                title = { Text("Aura Control Public") },
-                actions = { TextButton(onClick = onNewConnection) { Text("+ 接続") } },
+                title = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(Color(0xFF0A1426), Color(0xFF132C4E)),
+                                    ),
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                AuraIcons.CastHand,
+                                contentDescription = null,
+                                tint = AuraCyanDark,
+                                modifier = Modifier.size(21.dp),
+                            )
+                        }
+                        Text(
+                            "Aura Control Public",
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                },
+                actions = {
+                    val addInteraction = remember { MutableInteractionSource() }
+                    FilledTonalButton(
+                        onClick = onNewConnection,
+                        interactionSource = addInteraction,
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .padding(end = 10.dp)
+                            .heightIn(min = 40.dp)
+                            .auraPressScale(addInteraction),
+                    ) {
+                        Icon(AuraIcons.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("接続")
+                    }
+                },
             )
         }
     ) { padding ->
         Column(modifier = Modifier.padding(padding).fillMaxSize()) {
-        LanguageSelector(Modifier.padding(horizontal = 16.dp))
+        LanguageSelector(Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
         if (devices.isEmpty()) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 56.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        "接続済みのAURAはありません。",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(Color(0xFF07101F), AuraSpatialBlue.copy(alpha = 0.55f)),
+                            ),
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        AuraIcons.CastHand,
+                        contentDescription = null,
+                        tint = AuraCyanDark,
+                        modifier = Modifier.size(36.dp),
                     )
-                    Spacer(Modifier.height(16.dp))
+                }
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    "接続済みのAURAはありません。",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(Modifier.height(20.dp))
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
                     QualitySelector(
                         quality = streamQuality,
                         onQualityChange = ::selectQuality,
                         frameRate = streamFrameRate,
                         onFrameRateChange = ::selectFrameRate,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
                     )
-                    Spacer(Modifier.height(16.dp))
-                    Button(onClick = onNewConnection) { Text("+ AURAを接続") }
+                }
+                Spacer(Modifier.height(20.dp))
+                val ctaInteraction = remember { MutableInteractionSource() }
+                Button(
+                    onClick = onNewConnection,
+                    interactionSource = ctaInteraction,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .auraPressScale(ctaInteraction),
+                ) {
+                    Icon(AuraIcons.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("+ AURAを接続")
                 }
             }
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 60.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 64.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                item {
-                    ElevatedCard(Modifier.fillMaxWidth()) {
+                item(key = "quality-settings") {
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
                         QualitySelector(
                             quality = streamQuality,
                             onQualityChange = ::selectQuality,
@@ -659,13 +917,27 @@ fun DeviceListScreen(
                     }
                 }
                 items(devices, key = { it.id }) { device ->
-                    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        tonalElevation = 1.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateItem()
+                            .animateContentSize(
+                                tween(
+                                    durationMillis = if (reducedMotion) 0 else AuraMotion.STANDARD_MS,
+                                    easing = AuraMotion.Decelerate,
+                                ),
+                            ),
+                    ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(IntrinsicSize.Min),
                         ) {
-                            // Screenshot thumbnail — no padding, flush left edge
+                            // Screenshot thumbnail — flush left edge with crisp hardware fallback
                             val screenshotBitmap by produceState(
                                 initialValue = null as android.graphics.Bitmap?,
                                 device.screenshotPath,
@@ -681,9 +953,9 @@ fun DeviceListScreen(
                             }
                             Box(
                                 modifier = Modifier
-                                    .width(80.dp)
+                                    .width(84.dp)
                                     .fillMaxHeight()
-                                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 if (screenshotBitmap != null) {
@@ -695,132 +967,204 @@ fun DeviceListScreen(
                                         filterQuality = FilterQuality.None,
                                     )
                                 } else {
-                                    Text("📱", style = MaterialTheme.typography.titleLarge)
+                                    Icon(
+                                        AuraIcons.Glasses,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(30.dp),
+                                    )
                                 }
                             }
                             Column(modifier = Modifier.weight(1f).padding(12.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(device.model ?: device.name, style = MaterialTheme.typography.titleSmall)
+                                        Text(
+                                            device.model ?: device.name,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
                                         if (device.androidVersion != null) {
                                             Text(
                                                 "Android ${device.androidVersion}",
-                                                style = MaterialTheme.typography.bodySmall,
+                                                style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.primary,
                                             )
                                         }
                                         Text(
-                                            // Port is auto-resolved on connect and changes constantly,
-                                            // so show just the IP (the stable, useful part).
                                             device.host,
-                                            style = MaterialTheme.typography.bodySmall,
+                                            style = MaterialTheme.typography.bodySmall.merge(TabularMonoStyle),
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
-                                    TextButton(
+                                    IconButton(
                                         onClick = { editingDevice = device },
                                         enabled = connectingId == null,
-                                    ) { Text("編集") }
-                                    TextButton(
-                                        onClick = { deleteDevice(prefs, device.id); devices = loadDevices(prefs) },
-                                        enabled = connectingId == null,
-                                    ) { Text("X") }
-                                }
-                                Spacer(Modifier.height(8.dp))
-                                if (connectingId == device.id) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                                        Spacer(Modifier.width(8.dp))
-                                        Text("接続中…", style = MaterialTheme.typography.bodySmall)
+                                    ) {
+                                        Icon(
+                                            AuraIcons.Edit,
+                                            contentDescription = uiText("編集"),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp),
+                                        )
                                     }
-                                } else {
-                                    Row(modifier = Modifier.fillMaxWidth()) {
-                                        OutlinedButton(
-                                            onClick = {
-                                                if (connectingId != null) return@OutlinedButton
-                                                connectingId = device.id; errorMsg = null
-                                                scope.launch {
-                                                    // Wireless-debugging port drifts on lock/unlock — find the live one.
-                                                    val livePort = if (device.id.startsWith("usb-wifi-")) 5555
-                                                        else resolveAdbPortViaMdns(ctx, device.host, device.port)
-                                                    if (livePort != device.port) {
-                                                        updateDeviceById(prefs, device.copy(port = livePort))
-                                                        devices = loadDevices(prefs)
-                                                    }
-                                                    runCatching {
-                                                        withContext(Dispatchers.IO) {
-                                                            AdbConnection.connectTcp(ctx as ComponentActivity, device.host, livePort).also { conn ->
-                                                                try { conn.verifyDevice(requireSavedSerial(device.serial)) }
-                                                                catch (e: Exception) { conn.close(); throw e }
-                                                            }
-                                                        }
-                                                    }.fold(
-                                                        onSuccess = { conn ->
-                                                            val serial = conn.verifiedSerial!!
-                                                            withContext(Dispatchers.IO) { conn.close() }
-                                                            updateDeviceById(prefs, device.copy(port = livePort, serial = serial))
+                                    IconButton(
+                                        onClick = { deleteWithUndo(device) },
+                                        enabled = connectingId == null,
+                                    ) {
+                                        Icon(
+                                            AuraIcons.Delete,
+                                            contentDescription = uiText("削除しました"),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                AnimatedContent(
+                                    targetState = connectingId == device.id,
+                                    transitionSpec = { fadeIn(tween(AuraMotion.QUICK_MS)) togetherWith fadeOut(tween(AuraMotion.QUICK_MS)) },
+                                    label = "device-card-actions",
+                                ) { isConnecting ->
+                                    if (isConnecting) {
+                                        Row(
+                                            Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                            Spacer(Modifier.width(10.dp))
+                                            Text("接続中…", style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    } else {
+                                        val castInteraction = remember { MutableInteractionSource() }
+                                        val shellInteraction = remember { MutableInteractionSource() }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            FilledTonalButton(
+                                                onClick = {
+                                                    if (connectingId != null) return@FilledTonalButton
+                                                    connectingId = device.id; errorMsg = null
+                                                    scope.launch {
+                                                        val livePort = if (device.id.startsWith("usb-wifi-")) 5555
+                                                            else resolveAdbPortViaMdns(ctx, device.host, device.port)
+                                                        if (livePort != device.port) {
+                                                            updateDeviceById(prefs, device.copy(port = livePort))
                                                             devices = loadDevices(prefs)
-                                                            connectingId = null; onLaunchStream(device.host, livePort, serial)
-                                                        },
-                                                        onFailure = { connectingId = null; errorMsg = japaneseConnectionError(it) },
-                                                    )
-                                                }
-                                            },
-                                            modifier = Modifier.weight(1f).padding(end = 4.dp),
-                                        ) { Text("投影") }
-                                        OutlinedButton(
-                                            onClick = {
-                                                if (connectingId != null) return@OutlinedButton
-                                                connectingId = device.id; errorMsg = null
-                                                scope.launch {
-                                                    val livePort = if (device.id.startsWith("usb-wifi-")) 5555
-                                                        else resolveAdbPortViaMdns(ctx, device.host, device.port)
-                                                    if (livePort != device.port) {
-                                                        updateDeviceById(prefs, device.copy(port = livePort))
-                                                        devices = loadDevices(prefs)
-                                                    }
-                                                    runCatching {
-                                                        withContext(Dispatchers.IO) {
-                                                            AdbConnection.connectTcp(ctx as ComponentActivity, device.host, livePort).also { conn ->
-                                                                try { conn.verifyDevice(requireSavedSerial(device.serial)) }
-                                                                catch (e: Exception) { conn.close(); throw e }
-                                                            }
                                                         }
-                                                    }.fold(
-                                                        onSuccess = { conn ->
-                                                            val serial = conn.verifiedSerial!!
-                                                            updateDeviceById(prefs, device.copy(port = livePort, serial = serial))
-                                                            devices = loadDevices(prefs)
-                                                            // Refresh screenshot then open shell
-                                                            scope.launch {
-                                                                val (_, _, screenshot) = fetchDeviceMetadata(conn, ctx, device.id)
-                                                                if (screenshot != null) {
-                                                                    updateDeviceById(prefs, device.copy(port = livePort, screenshotPath = screenshot, serial = serial))
-                                                                    devices = loadDevices(prefs)
+                                                        runCatching {
+                                                            withContext(Dispatchers.IO) {
+                                                                AdbConnection.connectTcp(ctx as ComponentActivity, device.host, livePort).also { conn ->
+                                                                    try { conn.verifyDevice(requireSavedSerial(device.serial)) }
+                                                                    catch (e: Exception) { conn.close(); throw e }
                                                                 }
                                                             }
-                                                            connectingId = null; onOpenShell(conn, device.model ?: device.name)
-                                                        },
-                                                        onFailure = { connectingId = null; errorMsg = japaneseConnectionError(it) },
-                                                    )
-                                                }
-                                            },
-                                            modifier = Modifier.weight(1f).padding(start = 4.dp),
-                                        ) { Text("コマンド操作") }
+                                                        }.fold(
+                                                            onSuccess = { conn ->
+                                                                val serial = conn.verifiedSerial!!
+                                                                withContext(Dispatchers.IO) { conn.close() }
+                                                                updateDeviceById(prefs, device.copy(port = livePort, serial = serial))
+                                                                devices = loadDevices(prefs)
+                                                                connectingId = null; onLaunchStream(device.host, livePort, serial)
+                                                            },
+                                                            onFailure = { connectingId = null; errorMsg = japaneseConnectionError(it) },
+                                                        )
+                                                    }
+                                                },
+                                                interactionSource = castInteraction,
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 44.dp)
+                                                    .auraPressScale(castInteraction),
+                                            ) {
+                                                Icon(AuraIcons.Cast, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("投影", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            OutlinedButton(
+                                                onClick = {
+                                                    if (connectingId != null) return@OutlinedButton
+                                                    connectingId = device.id; errorMsg = null
+                                                    scope.launch {
+                                                        val livePort = if (device.id.startsWith("usb-wifi-")) 5555
+                                                            else resolveAdbPortViaMdns(ctx, device.host, device.port)
+                                                        if (livePort != device.port) {
+                                                            updateDeviceById(prefs, device.copy(port = livePort))
+                                                            devices = loadDevices(prefs)
+                                                        }
+                                                        runCatching {
+                                                            withContext(Dispatchers.IO) {
+                                                                AdbConnection.connectTcp(ctx as ComponentActivity, device.host, livePort).also { conn ->
+                                                                    try { conn.verifyDevice(requireSavedSerial(device.serial)) }
+                                                                    catch (e: Exception) { conn.close(); throw e }
+                                                                }
+                                                            }
+                                                        }.fold(
+                                                            onSuccess = { conn ->
+                                                                val serial = conn.verifiedSerial!!
+                                                                updateDeviceById(prefs, device.copy(port = livePort, serial = serial))
+                                                                devices = loadDevices(prefs)
+                                                                scope.launch {
+                                                                    val (_, _, screenshot) = fetchDeviceMetadata(conn, ctx, device.id)
+                                                                    if (screenshot != null) {
+                                                                        updateDeviceById(prefs, device.copy(port = livePort, screenshotPath = screenshot, serial = serial))
+                                                                        devices = loadDevices(prefs)
+                                                                    }
+                                                                }
+                                                                connectingId = null; onOpenShell(conn, device.model ?: device.name)
+                                                            },
+                                                            onFailure = { connectingId = null; errorMsg = japaneseConnectionError(it) },
+                                                        )
+                                                    }
+                                                },
+                                                interactionSource = shellInteraction,
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 44.dp)
+                                                    .auraPressScale(shellInteraction),
+                                            ) {
+                                                Icon(AuraIcons.Terminal, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("コマンド操作", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
-                errorMsg?.let { msg ->
-                    item {
-                        Text(
-                            msg,
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(horizontal = 4.dp),
-                        )
+                item(key = "error-banner") {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = errorMsg != null,
+                        enter = fadeIn(tween(AuraMotion.STANDARD_MS)) + expandVertically(),
+                        exit = fadeOut(tween(AuraMotion.EXIT_MS)) + shrinkVertically(),
+                    ) {
+                        errorMsg?.let { msg ->
+                            Surface(
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                shape = MaterialTheme.shapes.small,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        msg,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    IconButton(onClick = { errorMsg = null }) {
+                                        Icon(AuraIcons.Close, contentDescription = uiText("閉じる"), modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -832,6 +1176,13 @@ fun DeviceListScreen(
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 4.dp),
         ) {
+            Icon(
+                AuraIcons.Info,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(14.dp),
+            )
+            Spacer(Modifier.width(5.dp))
             Text(
                 "このアプリについて",
                 style = MaterialTheme.typography.labelSmall,
@@ -845,6 +1196,8 @@ fun DeviceListScreen(
             var nameField by remember(dev.id) { mutableStateOf(dev.name) }
             var hostField by remember(dev.id) { mutableStateOf(dev.host) }
             var portField by remember(dev.id) { mutableStateOf(dev.port.toString()) }
+            val parsedPort = portField.toIntOrNull()
+            val portValid = parsedPort != null && parsedPort in 1..65535
             AlertDialog(
                 onDismissRequest = { editingDevice = null },
                 title = { Text("接続情報を編集") },
@@ -862,8 +1215,11 @@ fun DeviceListScreen(
                         Spacer(Modifier.height(8.dp))
                         OutlinedTextField(
                             value = portField,
-                            onValueChange = { v -> portField = v.filter { it.isDigit() } },
-                            label = { Text("ポート") }, singleLine = true,
+                            onValueChange = { v -> portField = v.filter { it.isDigit() }.take(5) },
+                            label = { Text("ポート") },
+                            isError = portField.isNotEmpty() && !portValid,
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         )
                         Text(
                             "AURA の通常接続ポートは 5555 です。USB → Wi-Fi で自動設定できます。",
@@ -874,16 +1230,19 @@ fun DeviceListScreen(
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = {
-                        val p = portField.toIntOrNull() ?: dev.port
-                        updateDeviceById(prefs, dev.copy(
-                            name = nameField.trim().ifEmpty { dev.name },
-                            host = hostField.trim().ifEmpty { dev.host },
-                            port = p,
-                        ))
-                        devices = loadDevices(prefs)
-                        editingDevice = null
-                    }) { Text("保存") }
+                    TextButton(
+                        enabled = hostField.isNotBlank() && portValid,
+                        onClick = {
+                            val p = parsedPort ?: dev.port
+                            updateDeviceById(prefs, dev.copy(
+                                name = nameField.trim().ifEmpty { dev.name },
+                                host = hostField.trim().ifEmpty { dev.host },
+                                port = p,
+                            ))
+                            devices = loadDevices(prefs)
+                            editingDevice = null
+                        },
+                    ) { Text("保存") }
                 },
                 dismissButton = {
                     TextButton(onClick = { editingDevice = null }) { Text("キャンセル") }
@@ -893,13 +1252,22 @@ fun DeviceListScreen(
 
         if (showInfoDialog) {
             val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
-            val linkColor = MaterialTheme.colorScheme.primary
+            val linkStyle = TextLinkStyles(
+                style = SpanStyle(
+                    color = MaterialTheme.colorScheme.primary,
+                    textDecoration = TextDecoration.Underline,
+                ),
+            )
             val bodyColor = MaterialTheme.colorScheme.onSurface
+            fun openSafe(url: String) {
+                runCatching { uriHandler.openUri(url) }
+                    .onFailure { errorMsg = "リンクを開けません。ブラウザを確認してください。" }
+            }
             val annotated = buildAnnotatedString {
                 withStyle(SpanStyle(color = bodyColor)) { append(uiText("開発者：")) }
-                pushStringAnnotation(tag = "URL", annotation = "https://github.com/NegiGao")
-                withStyle(SpanStyle(color = linkColor)) { append("NegiGao") }
-                pop()
+                withLink(LinkAnnotation.Url("https://github.com/NegiGao", linkStyle) { openSafe("https://github.com/NegiGao") }) {
+                    append("NegiGao")
+                }
                 withStyle(SpanStyle(color = bodyColor)) {
                     append(uiText("\n企画・AURA 向け機能開発\n\n" +
                         "AURA の投影・アプリ操作を行う Android 用ツールです。\n\n" +
@@ -909,29 +1277,22 @@ fun DeviceListScreen(
                         "不適切な使用について開発者は責任を負いません。"))
                 }
                 withStyle(SpanStyle(color = bodyColor)) { append(uiText("\n\nオープンソース基盤\nAndroid 投影クライアント：")) }
-                pushStringAnnotation(tag = "URL", annotation = "https://github.com/feggaa/scrcpy-android")
-                withStyle(SpanStyle(color = linkColor)) { append("Scropy Android / Rabi3（MIT）") }
-                pop()
+                withLink(LinkAnnotation.Url("https://github.com/feggaa/scrcpy-android", linkStyle) { openSafe("https://github.com/feggaa/scrcpy-android") }) {
+                    append("Scropy Android / Rabi3（MIT）")
+                }
                 withStyle(SpanStyle(color = bodyColor)) { append(uiText("\n投影サーバー：")) }
-                pushStringAnnotation(tag = "URL", annotation = "https://github.com/Genymobile/scrcpy")
-                withStyle(SpanStyle(color = linkColor)) { append("scrcpy / Genymobile（Apache 2.0）") }
-                pop()
+                withLink(LinkAnnotation.Url("https://github.com/Genymobile/scrcpy", linkStyle) { openSafe("https://github.com/Genymobile/scrcpy") }) {
+                    append("scrcpy / Genymobile（Apache 2.0）")
+                }
             }
             AlertDialog(
                 onDismissRequest = { showInfoDialog = false },
                 title = { Text("このアプリについて") },
                 text = {
-                    ClickableText(
+                    androidx.compose.material3.Text(
                         text = annotated,
                         modifier = Modifier.verticalScroll(rememberScrollState()),
                         style = MaterialTheme.typography.bodyMedium,
-                        onClick = { offset ->
-                            annotated.getStringAnnotations("URL", offset, offset)
-                                .firstOrNull()?.let { link ->
-                                    runCatching { uriHandler.openUri(link.item) }
-                                        .onFailure { errorMsg = "リンクを開けません。ブラウザを確認してください。" }
-                                }
-                        },
                     )
                 },
                 confirmButton = {
@@ -965,37 +1326,110 @@ fun ChooseTransportScreen(onBack: () -> Unit, onWifi: () -> Unit, onUsb: () -> U
         topBar = {
             TopAppBar(
                 title = { Text("新しい接続") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("戻る") } },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(AuraIcons.Back, contentDescription = uiText("戻る"))
+                    }
+                },
             )
         }
     ) { padding ->
         Column(
-            modifier = Modifier.padding(padding).padding(24.dp).fillMaxSize(),
+            modifier = Modifier
+                .padding(padding)
+                .padding(horizontal = 24.dp, vertical = 16.dp)
+                .fillMaxSize(),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text("接続方法を選択してください", style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(32.dp))
-            ElevatedCard(onClick = onWifi, modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(24.dp)) {
-                    Text("Wi-Fi で接続", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "IP アドレスで無線接続します。\n初回は USB → Wi-Fi で設定してください。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Spacer(Modifier.height(24.dp))
+            val wifiInteraction = remember { MutableInteractionSource() }
+            Surface(
+                onClick = onWifi,
+                interactionSource = wifiInteraction,
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                tonalElevation = 1.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .auraPressScale(wifiInteraction),
+            ) {
+                Row(
+                    modifier = Modifier.padding(20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(AuraIcons.Wifi, contentDescription = null, modifier = Modifier.size(24.dp))
+                        }
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text("Wi-Fi で接続", style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "IP アドレスで無線接続します。\n初回は USB → Wi-Fi で設定してください。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Icon(
+                        AuraIcons.ChevronRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
                     )
                 }
             }
-            Spacer(Modifier.height(16.dp))
-            ElevatedCard(onClick = onUsb, modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(24.dp)) {
-                    Text("USB で接続", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "USB OTG ケーブルで接続します。\nAURA の USB デバッグを有効にしてください。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Spacer(Modifier.height(14.dp))
+            val usbInteraction = remember { MutableInteractionSource() }
+            Surface(
+                onClick = onUsb,
+                interactionSource = usbInteraction,
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                tonalElevation = 1.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .auraPressScale(usbInteraction),
+            ) {
+                Row(
+                    modifier = Modifier.padding(20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(AuraIcons.Usb, contentDescription = null, modifier = Modifier.size(24.dp))
+                        }
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text("USB で接続", style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "USB OTG ケーブルで接続します。\nAURA の USB デバッグを有効にしてください。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Icon(
+                        AuraIcons.ChevronRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
                     )
                 }
             }
@@ -1150,152 +1584,210 @@ fun WifiConnectScreen(
         topBar = {
             TopAppBar(
                 title = { Text("Wi-Fi 接続") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("戻る") } },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(AuraIcons.Back, contentDescription = uiText("戻る"))
+                    }
+                },
             )
         }
     ) { padding ->
         Column(
             modifier = Modifier
                 .padding(padding)
-                .padding(horizontal = 24.dp)
+                .padding(horizontal = 20.dp)
                 .fillMaxWidth()
-                .verticalScroll(scrollState),
+                .verticalScroll(scrollState)
+                .padding(bottom = 28.dp),
         ) {
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
             Text("操作を選択してください", style = MaterialTheme.typography.labelLarge)
             Spacer(Modifier.height(8.dp))
-            Row {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val streamChipInt = remember { MutableInteractionSource() }
+                val shellChipInt = remember { MutableInteractionSource() }
                 FilterChip(
                     selected = action == AppAction.STREAM,
                     onClick = { action = AppAction.STREAM },
+                    interactionSource = streamChipInt,
+                    leadingIcon = { Icon(AuraIcons.Cast, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ),
                     label = { Text("投影") },
-                    modifier = Modifier.padding(end = 8.dp),
+                    modifier = Modifier.heightIn(min = 44.dp).auraPressScale(streamChipInt),
                 )
                 FilterChip(
                     selected = action == AppAction.SHELL,
                     onClick = { action = AppAction.SHELL },
+                    interactionSource = shellChipInt,
+                    leadingIcon = { Icon(AuraIcons.Terminal, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ),
                     label = { Text("コマンド操作") },
+                    modifier = Modifier.heightIn(min = 44.dp).auraPressScale(shellChipInt),
                 )
             }
-            Spacer(Modifier.height(20.dp))
-            OutlinedTextField(
-                value = host, onValueChange = { host = it },
-                label = { Text("端末の IP アドレス") },
-                placeholder = { Text("例：192.168.1.65") },
-                singleLine = true, modifier = Modifier.fillMaxWidth(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
-            )
-            Spacer(Modifier.height(10.dp))
-            OutlinedTextField(
-                value = adbPortStr, onValueChange = { adbPortStr = it.filter(Char::isDigit) },
-                label = { Text("ADB ポート（AURA は通常 5555）") },
-                placeholder = { Text("例：5555") },
-                singleLine = true, modifier = Modifier.fillMaxWidth(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
-            )
-            Spacer(Modifier.height(16.dp))
-            Button(
-                onClick = {
-                    focus.clearFocus()
-                    val port = adbPortStr.toIntOrNull() ?: return@Button
-                    if (host.isBlank()) return@Button
-                    stopActiveScans()
-                    runCatching { pendingConn?.close() }; pendingConn = null
-                    connecting = true; status = "接続中…"; showPair = true
-                    prefs.edit().putString("last_host", host.trim()).putString("last_adb_port", adbPortStr).apply()
-                    scope.launch {
-                        // The wireless-debugging port drifts, so a typed/pre-filled one goes
-                        // stale — prefer the live port and correct the field if it moved.
-                        val livePort = resolveAdbPortViaMdns(ctx, host.trim(), port)
-                        if (livePort != port) adbPortStr = livePort.toString()
-                        runCatching {
-                            withContext(Dispatchers.IO) {
-                                AdbConnection.connectTcp(ctx as ComponentActivity, host.trim(), livePort).also { conn ->
-                                    try { conn.verifyDevice(null) } catch (e: Exception) { conn.close(); throw e }
-                                }
+            Spacer(Modifier.height(14.dp))
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(14.dp)) {
+                    OutlinedTextField(
+                        value = host, onValueChange = { host = it },
+                        label = { Text("端末の IP アドレス") },
+                        placeholder = { Text("例：192.168.1.65") },
+                        singleLine = true, modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = adbPortStr, onValueChange = { adbPortStr = it.filter(Char::isDigit) },
+                        label = { Text("ADB ポート（AURA は通常 5555）") },
+                        placeholder = { Text("例：5555") },
+                        singleLine = true, modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    val connectInteraction = remember { MutableInteractionSource() }
+                    Button(
+                        onClick = {
+                            focus.clearFocus()
+                            val port = adbPortStr.toIntOrNull() ?: return@Button
+                            if (host.isBlank()) return@Button
+                            stopActiveScans()
+                            runCatching { pendingConn?.close() }; pendingConn = null
+                            connecting = true; status = "接続中…"; showPair = true
+                            prefs.edit().putString("last_host", host.trim()).putString("last_adb_port", adbPortStr).apply()
+                            scope.launch {
+                                val livePort = resolveAdbPortViaMdns(ctx, host.trim(), port)
+                                if (livePort != port) adbPortStr = livePort.toString()
+                                runCatching {
+                                    withContext(Dispatchers.IO) {
+                                        AdbConnection.connectTcp(ctx as ComponentActivity, host.trim(), livePort).also { conn ->
+                                            try { conn.verifyDevice(null) } catch (e: Exception) { conn.close(); throw e }
+                                        }
+                                    }
+                                }.fold(
+                                    onSuccess = { conn ->
+                                        autoScanEnabled = false
+                                        stopActiveScans()
+                                        pendingConn = conn
+                                        connecting = false; status = "端末情報を取得中…"
+                                        val deviceId = UUID.randomUUID().toString()
+                                        val serial = conn.verifiedSerial!!
+                                        val baseDevice = SavedDevice(deviceId, host.trim(), host.trim(), livePort, serial = serial)
+                                        upsertDevice(prefs, baseDevice)
+                                        val (model, ver, screenshot) = fetchDeviceMetadata(conn, ctx, deviceId)
+                                        upsertDevice(prefs, baseDevice.copy(
+                                            name = model ?: host.trim(),
+                                            model = model,
+                                            androidVersion = ver,
+                                            screenshotPath = screenshot,
+                                        ))
+                                        status = null
+                                        pendingConn = null
+                                        when (action) {
+                                            AppAction.STREAM -> { conn.close(); onLaunchStream(host.trim(), livePort, serial) }
+                                            AppAction.SHELL  -> onOpenShell(conn, model ?: host.trim())
+                                        }
+                                    },
+                                    onFailure = { e -> connecting = false; status = "X ${japaneseConnectionError(e)}"; showPair = true },
+                                )
                             }
-                        }.fold(
-                            onSuccess = { conn ->
-                                autoScanEnabled = false
-                                stopActiveScans()
-                                pendingConn = conn
-                                connecting = false; status = "端末情報を取得中…"
-                                val deviceId = UUID.randomUUID().toString()
-                                val serial = conn.verifiedSerial!!
-                                val baseDevice = SavedDevice(deviceId, host.trim(), host.trim(), livePort, serial = serial)
-                                upsertDevice(prefs, baseDevice)
-                                val (model, ver, screenshot) = fetchDeviceMetadata(conn, ctx, deviceId)
-                                upsertDevice(prefs, baseDevice.copy(
-                                    name = model ?: host.trim(),
-                                    model = model,
-                                    androidVersion = ver,
-                                    screenshotPath = screenshot,
-                                ))
-                                status = null
-                                pendingConn = null
-                                when (action) {
-                                    AppAction.STREAM -> { conn.close(); onLaunchStream(host.trim(), livePort, serial) }
-                                    AppAction.SHELL  -> onOpenShell(conn, model ?: host.trim())
-                                }
-                            },
-                            onFailure = { e -> connecting = false; status = "X ${japaneseConnectionError(e)}"; showPair = true },
+                        },
+                        interactionSource = connectInteraction,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).auraPressScale(connectInteraction),
+                        enabled = !connecting && !pairing && host.isNotBlank() && adbPortStr.isNotBlank(),
+                    ) {
+                        if (connecting) { CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)) }
+                        Text(if (connecting) "接続中…" else "接続")
+                    }
+                }
+            }
+            AnimatedVisibility(
+                visible = status != null,
+                enter = fadeIn(tween(AuraMotion.STANDARD_MS)) + expandVertically(),
+                exit = fadeOut(tween(AuraMotion.EXIT_MS)) + shrinkVertically(),
+            ) {
+                status?.let { msg ->
+                    val isError = msg.startsWith("X")
+                    Surface(
+                        color = if (isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                    ) {
+                        Text(
+                            msg,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                         )
                     }
-                },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = !connecting && !pairing && host.isNotBlank() && adbPortStr.isNotBlank(),
-            ) {
-                if (connecting) { CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)) }
-                Text(if (connecting) "接続中…" else "接続")
+                }
             }
-            status?.let { msg ->
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    msg,
-                    color = if (msg.startsWith("X")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(16.dp))
 
             // ── Network scan ────────────────────────────────────────────
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth().animateContentSize(tween(AuraMotion.STANDARD_MS, easing = AuraMotion.Decelerate)),
             ) {
-                Text(scanText("自動検索", "自动扫描", "Auto scan"), style = MaterialTheme.typography.labelLarge)
-                Switch(
-                    checked = autoScanEnabled,
-                    onCheckedChange = { enabled ->
-                        autoScanEnabled = enabled
-                        if (!enabled) stopActiveScans()
-                    },
-                    enabled = !connecting && !pairing,
-                )
-            }
-            Text(
-                scanText("接続後は自動停止します。接続の維持には影響しません。", "连接成功后自动停止，不影响当前连接。", "Stops after connection. Existing connections stay active."),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(
-                onClick = {
-                    if (scanning || discovering || portScanning) {
-                        autoScanEnabled = false
-                        stopActiveScans()
-                    } else startNetworkDiscovery()
-                },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = !connecting && !pairing,
-            ) {
-                if (scanning || discovering) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.width(8.dp))
+                Column(Modifier.padding(14.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (scanning || discovering) {
+                                LiveStatusDot(color = AuraLiveGreen, pulsing = true, size = 7.dp)
+                            }
+                            Text(scanText("自動検索", "自动扫描", "Auto scan"), style = MaterialTheme.typography.labelLarge)
+                        }
+                        Switch(
+                            checked = autoScanEnabled,
+                            onCheckedChange = { enabled ->
+                                autoScanEnabled = enabled
+                                if (!enabled) stopActiveScans()
+                            },
+                            enabled = !connecting && !pairing,
+                        )
+                    }
+                    Text(
+                        scanText("接続後は自動停止します。接続の維持には影響しません。", "连接成功后自动停止，不影响当前连接。", "Stops after connection. Existing connections stay active."),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    val scanInteraction = remember { MutableInteractionSource() }
+                    OutlinedButton(
+                        onClick = {
+                            if (scanning || discovering || portScanning) {
+                                autoScanEnabled = false
+                                stopActiveScans()
+                            } else startNetworkDiscovery()
+                        },
+                        interactionSource = scanInteraction,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).auraPressScale(scanInteraction),
+                        enabled = !connecting && !pairing,
+                    ) {
+                        if (scanning || discovering) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text(if (scanning || discovering || portScanning) scanText("検索を停止", "停止扫描", "Stop scan") else scanText("1回検索", "扫描一次", "Scan once"))
+                    }
                 }
-                Text(if (scanning || discovering || portScanning) scanText("検索を停止", "停止扫描", "Stop scan") else scanText("1回検索", "扫描一次", "Scan once"))
             }
 
             if ((scanning || discovering) && discoveredDevices.isEmpty() && scanResults.isEmpty()) {
@@ -1475,7 +1967,12 @@ fun WifiConnectScreen(
                 )
             }
             // Pairing is meaningless until a target IP is chosen/entered.
-            if (showPair && host.isNotBlank()) {
+            AnimatedVisibility(
+                visible = showPair && host.isNotBlank(),
+                enter = fadeIn(tween(AuraMotion.STANDARD_MS)) + expandVertically(),
+                exit = fadeOut(tween(AuraMotion.EXIT_MS)) + shrinkVertically(),
+            ) {
+                Column(Modifier.fillMaxWidth()) {
                 Spacer(Modifier.height(20.dp))
                 HorizontalDivider()
                 Spacer(Modifier.height(12.dp))
@@ -1515,8 +2012,6 @@ fun WifiConnectScreen(
                             val (priv, pub) = AdbAuthHelper.getOrCreateKeys(ctx as ComponentActivity)
                             runCatching { AdbPairing.pair(host.trim(), pairPort, pairCode, priv, pub) }.fold(
                                 onSuccess = {
-                                    // The connect port is NOT the pairing port, and it drifts —
-                                    // find the live one rather than trusting whatever is typed.
                                     status = "ペアリング完了。端末を検索中…"
                                     kotlinx.coroutines.delay(2000)
                                     val adbPort = resolveAdbPortViaMdns(ctx, host.trim(), adbPortStr.toIntOrNull() ?: 0)
@@ -1565,12 +2060,13 @@ fun WifiConnectScreen(
                             )
                         }
                     },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     enabled = !pairing && !connecting && host.isNotBlank() &&
                         pairPortStr.isNotBlank() && pairCode.length == 6,
                 ) {
                     if (pairing) { CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)) }
                     Text(if (pairing) "ペアリング中…" else "ペアリングして接続")
+                }
                 }
             }
         }
@@ -1636,48 +2132,118 @@ fun UsbConnectScreen(
         topBar = {
             TopAppBar(
                 title = { Text("USB 接続") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("戻る") } },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(AuraIcons.Back, contentDescription = uiText("戻る"))
+                    }
+                },
             )
         }
     ) { padding ->
-        Column(modifier = Modifier.padding(padding).padding(horizontal = 24.dp).fillMaxSize().verticalScroll(rememberScrollState())) {
-            Spacer(Modifier.height(12.dp))
+        Column(
+            modifier = Modifier
+                .padding(padding)
+                .padding(horizontal = 20.dp)
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 28.dp),
+        ) {
+            Spacer(Modifier.height(10.dp))
             Text("操作を選択してください", style = MaterialTheme.typography.labelLarge)
             Spacer(Modifier.height(8.dp))
-            Row {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val streamChipInt = remember { MutableInteractionSource() }
+                val shellChipInt = remember { MutableInteractionSource() }
                 FilterChip(
                     selected = action == AppAction.STREAM, onClick = { action = AppAction.STREAM }, enabled = connectingDevice == null,
-                    label = { Text("投影") }, modifier = Modifier.padding(end = 8.dp),
+                    interactionSource = streamChipInt,
+                    leadingIcon = { Icon(AuraIcons.Cast, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ),
+                    label = { Text("投影") }, modifier = Modifier.heightIn(min = 44.dp).auraPressScale(streamChipInt),
                 )
                 FilterChip(
                     selected = action == AppAction.SHELL, onClick = { action = AppAction.SHELL }, enabled = connectingDevice == null,
-                    label = { Text("コマンド操作") },
+                    interactionSource = shellChipInt,
+                    leadingIcon = { Icon(AuraIcons.Terminal, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ),
+                    label = { Text("コマンド操作") }, modifier = Modifier.heightIn(min = 44.dp).auraPressScale(shellChipInt),
                 )
             }
-            Spacer(Modifier.height(20.dp))
-            Text("USB のアクセスを許可した後、接続方法を選択してください。USB 投影は Wi-Fi 不要で、ケーブル接続を維持します。Wi-Fi 投影は両端末を同じ信頼できるネットワークに接続してください。", style = MaterialTheme.typography.bodySmall)
+            Spacer(Modifier.height(14.dp))
+            Text(
+                "USB のアクセスを許可した後、接続方法を選択してください。USB 投影は Wi-Fi 不要で、ケーブル接続を維持します。Wi-Fi 投影は両端末を同じ信頼できるネットワークに接続してください。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(10.dp))
+            val searchInteraction = remember { MutableInteractionSource() }
             OutlinedButton(
                 onClick = { devices = readUsbAccess(); status = null },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("USB 端末を検索") }
+                interactionSource = searchInteraction,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).auraPressScale(searchInteraction),
+            ) {
+                Icon(AuraIcons.Usb, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("USB 端末を検索")
+            }
             Spacer(Modifier.height(16.dp))
             if (devices.isEmpty()) {
-                Text(
-                    "USB 端末が見つかりません。\n\n次を確認してください：\n・USB デバッグが有効\n・データ通信対応の OTG ケーブルで接続",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        "USB 端末が見つかりません。\n\n次を確認してください：\n・USB デバッグが有効\n・データ通信対応の OTG ケーブルで接続",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
             } else {
                 devices.forEach { (device, hasPermission) ->
-                    ElevatedCard(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        tonalElevation = 1.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                            .animateContentSize(tween(AuraMotion.STANDARD_MS, easing = AuraMotion.Decelerate)),
+                    ) {
                         Column(modifier = Modifier.padding(16.dp)) {
-                            Text(device.productName ?: "不明な端末", style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                "VID: 0x${device.vendorId.toString(16).uppercase()}  PID: 0x${device.productId.toString(16).uppercase()}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Spacer(Modifier.height(8.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.size(40.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(AuraIcons.Usb, contentDescription = null, modifier = Modifier.size(20.dp))
+                                    }
+                                }
+                                Column(Modifier.weight(1f)) {
+                                    Text(device.productName ?: "不明な端末", style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        "VID: 0x${device.vendorId.toString(16).uppercase()}  PID: 0x${device.productId.toString(16).uppercase()}",
+                                        style = MaterialTheme.typography.bodySmall.merge(TabularMonoStyle),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(12.dp))
                             when {
                                 !hasPermission -> Button(
                                     onClick = {
@@ -1691,7 +2257,7 @@ fun UsbConnectScreen(
                                             }
                                         }
                                     },
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                                 ) { Text("アクセスを許可") }
                                 connectingDevice == device -> Row(verticalAlignment = Alignment.CenterVertically) {
                                     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
@@ -1703,7 +2269,6 @@ fun UsbConnectScreen(
                                         enabled = connectingDevice == null,
                                         onUsb = { quality, frameRate ->
                                             if (connectingDevice == null) {
-                                                // Do not open a probe connection: StreamActivity owns USB for its lifetime.
                                                 status = null
                                                 connectingDevice = device
                                                 onLaunchUsbStream(device, quality, frameRate)
@@ -1727,7 +2292,7 @@ fun UsbConnectScreen(
                                                 onSuccess = { conn ->
                                                     connectingDevice = null
                                                     when (action) {
-                                                        AppAction.STREAM -> Unit // handled before connecting
+                                                        AppAction.STREAM -> Unit
                                                         AppAction.SHELL  -> onOpenShell(conn, device.productName ?: "USB 端末")
                                                     }
                                                 },
@@ -1735,7 +2300,7 @@ fun UsbConnectScreen(
                                             )
                                         }
                                     },
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                                     enabled = connectingDevice == null,
                                 ) { Text("接続") }
                             }
@@ -1759,13 +2324,26 @@ fun UsbConnectScreen(
                     },
                 )
             }
-            status?.let { msg ->
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    msg,
-                    color = if (msg.startsWith("X") || msg.startsWith("Wi-Fi 接続失敗")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                    style = MaterialTheme.typography.bodySmall,
-                )
+            AnimatedVisibility(
+                visible = status != null,
+                enter = fadeIn(tween(AuraMotion.STANDARD_MS)) + expandVertically(),
+                exit = fadeOut(tween(AuraMotion.EXIT_MS)) + shrinkVertically(),
+            ) {
+                status?.let { msg ->
+                    val isError = msg.startsWith("X") || msg.startsWith("Wi-Fi 接続失敗")
+                    Surface(
+                        color = if (isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                    ) {
+                        Text(
+                            msg,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        )
+                    }
+                }
             }
         }
     }
@@ -1802,16 +2380,21 @@ fun ShellTerminalScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(label) },
+                title = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = { TextButton(onClick = onDisconnect) { Text("切断") } },
                 actions = { TextButton(onClick = { outputLines.clear() }) { Text("消去") } },
             )
         }
     ) { padding ->
-        Column(modifier = Modifier.padding(padding).fillMaxSize()) {
+        Column(modifier = Modifier.padding(padding).imePadding().fillMaxSize()) {
             LazyColumn(
                 state = listState,
-                modifier = Modifier.weight(1f).fillMaxWidth().background(Color(0xFF1E1E1E)).padding(8.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .background(Color(0xFF0D131D))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 items(outputLines) { line ->
                     Text(
@@ -1819,24 +2402,40 @@ fun ShellTerminalScreen(
                         style = TextStyle(
                             fontFamily = FontFamily.Monospace,
                             fontSize = 13.sp,
-                            color = if (line.startsWith("\$ ")) Color(0xFF4EC9B0) else Color(0xFFD4D4D4),
+                            lineHeight = 18.sp,
+                            color = when {
+                                line.startsWith("\$ ") -> AuraCyanDark
+                                line.startsWith("[error]") -> Color(0xFFFF6B6B)
+                                else -> AuraInkDark
+                            },
                         ),
                     )
                 }
             }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 2.dp,
             ) {
-                OutlinedTextField(
-                    value = command, onValueChange = { command = it },
-                    label = { Text("コマンド") }, placeholder = { Text("例：ls /sdcard") },
-                    singleLine = true, modifier = Modifier.weight(1f), enabled = !running,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { runCmd() }),
-                )
-                Spacer(Modifier.width(8.dp))
-                Button(onClick = ::runCmd, enabled = command.isNotBlank() && !running) { Text("実行") }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = command, onValueChange = { command = it },
+                        label = { Text("コマンド") }, placeholder = { Text("例：ls /sdcard") },
+                        singleLine = true, modifier = Modifier.weight(1f), enabled = !running,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = { runCmd() }),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    val runInteraction = remember { MutableInteractionSource() }
+                    Button(
+                        onClick = ::runCmd,
+                        enabled = command.isNotBlank() && !running,
+                        interactionSource = runInteraction,
+                        modifier = Modifier.heightIn(min = 48.dp).auraPressScale(runInteraction),
+                    ) { Text("実行") }
+                }
             }
         }
     }

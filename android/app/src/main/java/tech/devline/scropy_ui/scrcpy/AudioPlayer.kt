@@ -221,10 +221,12 @@ class AudioPlayer(
             when {
                 oi >= 0 -> {
                     if (!paused && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0 && info.size > 0) {
-                        val pcm = mc.getOutputBuffer(oi)!!
-                        val pcmBytes = ByteArray(info.size)
-                        pcm.position(info.offset); pcm.get(pcmBytes)
-                        audioTrack.write(pcmBytes, 0, pcmBytes.size)
+                        val pcm = mc.getOutputBuffer(oi)
+                        if (pcm != null) {
+                            pcm.position(info.offset)
+                            pcm.limit(info.offset + info.size)
+                            audioTrack.write(pcm, info.size, AudioTrack.WRITE_BLOCKING)
+                        }
                     }
                     mc.releaseOutputBuffer(oi, false)
                 }

@@ -12,14 +12,36 @@ import java.net.Socket
 
 data class UsbWifiTarget(val host: String, val serial: String, val port: Int = 5555)
 
-internal fun wifiIpv4(output: String): String? =
-    Regex("""\binet\s+(\d+\.\d+\.\d+\.\d+)/""").findAll(output)
-        .map { it.groupValues[1] }
-        .firstOrNull { ip ->
-            val octets = ip.split('.').mapNotNull { it.toIntOrNull() }
-            octets.size == 4 && octets.all { it in 0..255 } &&
-                octets[0] != 127 && octets[0] != 0 && !ip.startsWith("169.254.")
+private val INTERFACE_IPV4_REGEX = Regex("""^\d+:\s+([^\s:]+)\s+inet\s+(\d+\.\d+\.\d+\.\d+)/""")
+private val RAW_IPV4_REGEX = Regex("""\binet\s+(\d+\.\d+\.\d+\.\d+)/""")
+
+private fun isUsableLanIpv4(ip: String): Boolean {
+    val octets = ip.split('.').mapNotNull { it.toIntOrNull() }
+    return octets.size == 4 && octets.all { it in 0..255 } &&
+        octets[0] != 127 && octets[0] != 0 && !ip.startsWith("169.254.")
+}
+
+internal fun wifiIpv4(output: String): String? {
+    val byInterface = output.lineSequence()
+        .mapNotNull { line ->
+            INTERFACE_IPV4_REGEX.find(line.trim())?.let { match ->
+                match.groupValues[1] to match.groupValues[2]
+            }
         }
+        .filter { (_, ip) -> isUsableLanIpv4(ip) }
+        .toList()
+    if (byInterface.isNotEmpty()) {
+        // Prefer active WLAN interfaces (wlan0, wlan1, wifi*) over cellular/p2p links.
+        val wlan = byInterface
+            .filter { (iface, _) -> iface.startsWith("wlan") || iface.startsWith("wifi") }
+            .sortedBy { (iface, _) -> if (iface == "wlan0") 0 else 1 }
+            .firstOrNull()
+        if (wlan != null) return wlan.second
+    }
+    return RAW_IPV4_REGEX.findAll(output)
+        .map { it.groupValues[1] }
+        .firstOrNull(::isUsableLanIpv4)
+}
 
 /** Each shell read is bounded, even if the daemon never closes its stream. */
 private fun readCommand(conn: AdbConnection, service: String): String = conn.readCommand(service)
@@ -32,7 +54,9 @@ suspend fun setupUsbWifi(context: Context, device: UsbDevice, manager: UsbManage
         try {
             val serial = readCommand(usb, "shell:getprop ro.serialno")
             if (serial.isBlank()) throw IOException("端末のシリアル番号を取得できません。無線接続を中止しました")
-            val address = readCommand(usb, "shell:ip -4 -o addr show wlan0")
+            val address = readCommand(usb, "shell:ip -4 -o addr show").ifBlank {
+                readCommand(usb, "shell:ip -4 -o addr show wlan0")
+            }
             val host = wifiIpv4(address)
                 ?: throw IOException("AURA をスマートフォンと同じ Wi-Fi に接続してください")
             target = UsbWifiTarget(host, serial)

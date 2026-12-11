@@ -23,7 +23,24 @@ import androidx.activity.compose.setContent
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -37,6 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.lifecycleScope
@@ -56,7 +74,26 @@ import tech.devline.scropy_ui.scrcpy.AudioPlayer
 import tech.devline.scropy_ui.scrcpy.ControlSender
 import tech.devline.scropy_ui.scrcpy.ScrcpySession
 import tech.devline.scropy_ui.scrcpy.VideoDecoder
+import tech.devline.scropy_ui.ui.components.AuraIcons
+import tech.devline.scropy_ui.ui.motion.AuraMotion
+import tech.devline.scropy_ui.ui.motion.LiveStatusDot
+import tech.devline.scropy_ui.ui.motion.OpticalConnectBeacon
+import tech.devline.scropy_ui.ui.motion.auraPressScale
+import tech.devline.scropy_ui.ui.motion.rememberReducedMotion
+import tech.devline.scropy_ui.ui.theme.AuraCanvasDark
+import tech.devline.scropy_ui.ui.theme.AuraCyanContainerDark
+import tech.devline.scropy_ui.ui.theme.AuraCyanDark
+import tech.devline.scropy_ui.ui.theme.AuraDeckBorder
+import tech.devline.scropy_ui.ui.theme.AuraDeckChipSurface
+import tech.devline.scropy_ui.ui.theme.AuraDeckScrim
+import tech.devline.scropy_ui.ui.theme.AuraErrorDark
+import tech.devline.scropy_ui.ui.theme.AuraInkDark
+import tech.devline.scropy_ui.ui.theme.AuraInkMutedDark
+import tech.devline.scropy_ui.ui.theme.AuraLiveGreen
+import tech.devline.scropy_ui.ui.theme.AuraOnCyanContainerDark
+import tech.devline.scropy_ui.ui.theme.AuraWarningAmber
 import tech.devline.scropy_ui.ui.theme.ScropyTheme
+import tech.devline.scropy_ui.ui.theme.TabularMonoStyle
 
 enum class StreamQuality(
     val label: String,
@@ -148,10 +185,13 @@ class StreamActivity : ComponentActivity() {
     private var controlOnly = mutableStateOf(false)
     private var remoteAspect = mutableFloatStateOf(16f / 10f)
     private var commandStatus = mutableStateOf("")
+    private var commandFeedback = mutableStateOf<CommandFeedback?>(null)
     private var audioWarning = mutableStateOf<String?>(null)
     private var videoRates = mutableStateOf(WAITING_VIDEO_RATES)
     private var videoResolution = mutableStateOf("— × —")
     private var puckTemperatureC = mutableStateOf<Int?>(null)
+    private var puckBattery = mutableStateOf<PuckBattery?>(null)
+    private var puckNetworkOnline = mutableStateOf<Boolean?>(null)
     private var appCountdown = mutableStateOf<AppCountdown?>(null)
     private var externalDisplayAttached = mutableStateOf(false)
     private var externalDisplayStatus = mutableStateOf("Beam Pro 本体表示")
@@ -230,10 +270,17 @@ class StreamActivity : ComponentActivity() {
                     streamQuality = streamQuality,
                     streamFrameRate = streamFrameRate,
                     commandStatus = commandStatus.value,
+                    commandFeedback = commandFeedback.value,
+                    onClearCommandFeedback = {
+                        commandFeedback.value = null
+                        commandStatus.value = ""
+                    },
                     audioWarning = audioWarning.value,
                     connectionStatus = connectionStatus,
                     videoRates = "${videoResolution.value}\n${videoRates.value}",
                     puckTemperature = if (isConnected.value && !controlOnly.value) puckTemperatureLabel(puckTemperatureC.value) else null,
+                    puckBattery = if (isConnected.value) puckBattery.value else null,
+                    puckNetworkOnline = if (isConnected.value) puckNetworkOnline.value else null,
                     appCountdown = appCountdown.value,
                     onClearAppCountdown = { appCountdown.value = null },
                     onToggleScreen = {
@@ -475,6 +522,8 @@ class StreamActivity : ComponentActivity() {
         statisticsJob?.cancel()
         videoRates.value = WAITING_VIDEO_RATES
         puckTemperatureC.value = null
+        puckBattery.value = null
+        puckNetworkOnline.value = null
         val sampler = VideoRateSampler(SystemClock.elapsedRealtime())
         statisticsJob = lifecycleScope.launch {
             launch {
@@ -488,8 +537,22 @@ class StreamActivity : ComponentActivity() {
                     } catch (_: Exception) {
                         null
                     }
+                    val statusPair = try {
+                        withContext(Dispatchers.IO) {
+                            val raw = connection.readCommand("shell:dumpsys battery; echo __AURA_NET__; ip -4 -o addr show", 3_000)
+                            val battRaw = raw.substringBefore("__AURA_NET__")
+                            val netRaw = raw.substringAfter("__AURA_NET__", "")
+                            parsePuckBattery(battRaw) to parsePuckNetworkOnline(netRaw)
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null to null
+                    }
                     if (!isConnected.value || adbConn !== connection || videoDecoder !== decoder) break
                     puckTemperatureC.value = degrees
+                    puckBattery.value = statusPair.first
+                    puckNetworkOnline.value = statusPair.second
                     delay(5_000)
                 }
             }
@@ -617,6 +680,8 @@ class StreamActivity : ComponentActivity() {
         statisticsJob = null
         videoRates.value = WAITING_VIDEO_RATES
         puckTemperatureC.value = null
+        puckBattery.value = null
+        puckNetworkOnline.value = null
         decodeJob?.cancel()
         audioJob?.cancel()
         controlSender?.close()
@@ -636,6 +701,7 @@ class StreamActivity : ComponentActivity() {
         if (SystemClock.elapsedRealtime() - connectedAtMs >= 30_000) recoveryFailures = 0
         isConnected.value = false
         commandStatus.value = ""
+        commandFeedback.value = null
         latestCommand.incrementAndGet()
         errorText.value = null
         statusText.value = "接続が切れました。再接続中…"
@@ -655,10 +721,21 @@ class StreamActivity : ComponentActivity() {
     }
 
     private fun runAuraCommand(label: String, command: String) {
-        if (!isConnected.value) { commandStatus.value = "失敗"; return }
-        val connection = adbConn ?: run { commandStatus.value = "失敗"; return }
+        if (!isConnected.value) {
+            val id = latestCommand.incrementAndGet()
+            commandStatus.value = "失敗"
+            commandFeedback.value = CommandFeedback(id, label, CommandFeedbackState.FAILED)
+            return
+        }
+        val connection = adbConn ?: run {
+            val id = latestCommand.incrementAndGet()
+            commandStatus.value = "失敗"
+            commandFeedback.value = CommandFeedback(id, label, CommandFeedbackState.FAILED)
+            return
+        }
         val request = latestCommand.incrementAndGet()
         commandStatus.value = ""
+        commandFeedback.value = CommandFeedback(request, label, CommandFeedbackState.RUNNING)
         lifecycleScope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 commandRunner.run {
@@ -688,13 +765,21 @@ class StreamActivity : ComponentActivity() {
                     }
                     if (request == latestCommand.get() && adbConn === connection) {
                         commandStatus.value = if (succeeded) "OK" else "失敗"
+                        commandFeedback.value = CommandFeedback(
+                            request,
+                            label,
+                            if (succeeded) CommandFeedbackState.OK else CommandFeedbackState.FAILED,
+                        )
                     }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 android.util.Log.w("AuraCommand", "$label failed", e)
-                if (request == latestCommand.get() && adbConn === connection) commandStatus.value = "失敗"
+                if (request == latestCommand.get() && adbConn === connection) {
+                    commandStatus.value = "失敗"
+                    commandFeedback.value = CommandFeedback(request, label, CommandFeedbackState.FAILED)
+                }
                 if (!connection.isAlive()) onConnectionLost(connection)
             }
         }
@@ -756,6 +841,14 @@ class StreamActivity : ComponentActivity() {
 
 // ─── Composable UI ─────────────────────────────────────────────────────────────
 
+internal enum class CommandFeedbackState { RUNNING, OK, FAILED }
+
+internal data class CommandFeedback(
+    val id: Long,
+    val label: String,
+    val state: CommandFeedbackState,
+)
+
 @Composable
 internal fun BeamProControllerScreen(
     statusText: String,
@@ -784,16 +877,30 @@ internal fun BeamProControllerScreen(
     onRetry: () -> Unit,
     onCommand: (String, String) -> Unit,
     puckTemperature: String? = null,
+    puckBattery: PuckBattery? = null,
+    puckNetworkOnline: Boolean? = null,
+    commandFeedback: CommandFeedback? = null,
+    onClearCommandFeedback: () -> Unit = {},
 ) {
     // A monotonic deadline survives menu dismissal, output-mode changes and rotation.
     var timerDeadline by rememberSaveable { mutableStateOf<Long?>(null) }
     var timerNow by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    var selectedVolume by rememberSaveable { mutableStateOf<Int?>(null) }
+    var selectedTransparency by rememberSaveable { mutableStateOf<Int?>(null) }
+
     LaunchedEffect(timerDeadline, appCountdown?.deadline) {
         timerNow = SystemClock.elapsedRealtime()
         val deadline = maxOf(timerDeadline ?: 0L, appCountdown?.deadline ?: 0L)
         while (timerNow < deadline) {
             delay(minOf(1_000L, deadline - timerNow))
             timerNow = SystemClock.elapsedRealtime()
+        }
+    }
+    LaunchedEffect(commandFeedback?.id, commandFeedback?.state) {
+        val feedback = commandFeedback ?: return@LaunchedEffect
+        if (feedback.state != CommandFeedbackState.RUNNING) {
+            delay(if (feedback.state == CommandFeedbackState.OK) 2_200L else 3_500L)
+            onClearCommandFeedback()
         }
     }
     val timer = experienceTimerDisplay(timerDeadline, timerNow)
@@ -812,10 +919,23 @@ internal fun BeamProControllerScreen(
             streamQuality = streamQuality,
             streamFrameRate = streamFrameRate,
             commandStatus = commandStatus,
+            commandFeedback = commandFeedback,
             audioWarning = audioWarning,
             connectionStatus = connectionStatus,
             videoRates = videoRates,
             puckTemperature = puckTemperature,
+            puckBattery = puckBattery,
+            puckNetworkOnline = puckNetworkOnline,
+            selectedVolume = selectedVolume,
+            onSelectVolume = { value ->
+                selectedVolume = value
+                onCommand("音量 $value", AuraCommands.mediaVolume(value))
+            },
+            selectedTransparency = selectedTransparency,
+            onSelectTransparency = { level ->
+                selectedTransparency = level
+                onCommand("透光度", AuraCommands.transparency(level))
+            },
             onToggleScreen = onToggleScreen,
             onSurfaceReady = onSurfaceReady,
             onSurfaceDestroyed = onSurfaceDestroyed,
@@ -834,7 +954,13 @@ internal fun BeamProControllerScreen(
         return
     }
 
+    val reducedMotion = rememberReducedMotion()
     var externalControlsVisible by remember { mutableStateOf(true) }
+    val statusDotColor = when {
+        isConnected -> AuraLiveGreen
+        errorText != null -> MaterialTheme.colorScheme.error
+        else -> AuraWarningAmber
+    }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
             Modifier
@@ -843,21 +969,44 @@ internal fun BeamProControllerScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 20.dp),
         ) {
-            StreamToolbar(connectionStatus, if (controlOnly) "" else videoRates,
-                externalControlsVisible, timer, appCountdown, timerNow,
+            StreamToolbar(
+                connectionStatus,
+                if (controlOnly) "" else videoRates,
+                externalControlsVisible,
+                timer,
+                appCountdown,
+                timerNow,
                 puckTemperature = puckTemperature,
+                puckBattery = puckBattery,
+                puckNetworkOnline = puckNetworkOnline,
                 onTimerStart = onTimerStart,
                 onCloseAllApps = { AuraCommands.closeAllApps.let { onCommand(it.label, it.command) } },
-                onToggleControls = { externalControlsVisible = !externalControlsVisible })
-            Spacer(Modifier.height(8.dp))
+                onToggleControls = { externalControlsVisible = !externalControlsVisible },
+            )
+            Spacer(Modifier.height(10.dp))
             Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
-                Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                    Text(if (controlOnly) "操作パネル" else externalDisplayStatus, style = MaterialTheme.typography.titleSmall)
+                Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LiveStatusDot(
+                            color = statusDotColor,
+                            pulsing = isConnected || errorText == null,
+                            size = 7.dp,
+                        )
+                        Text(
+                            if (controlOnly) "操作パネル" else externalDisplayStatus,
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
                     Text(connectionStatus, style = MaterialTheme.typography.labelMedium)
-                    if (!controlOnly) Text(videoRates, style = MaterialTheme.typography.bodySmall)
+                    if (!controlOnly) {
+                        Text(videoRates, style = MaterialTheme.typography.bodySmall.merge(TabularMonoStyle))
+                    }
                     Text(
                         if (controlOnly) "投影・音声転送は停止中。AURA の操作は続けられます。" else "画質 ${streamQuality.label}（${streamQuality.resolutionLabel}目安）/ ${streamFrameRate.fps}fps ・ ${audioWarning ?: "AURA + Beam Pro 音声"}",
                         style = MaterialTheme.typography.bodySmall,
@@ -870,70 +1019,109 @@ internal fun BeamProControllerScreen(
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     if (errorText != null) {
-                        Spacer(Modifier.height(8.dp))
-                        Button(onClick = onRetry) { Text("再接続") }
+                        Spacer(Modifier.height(10.dp))
+                        val retryInteraction = remember { MutableInteractionSource() }
+                        Button(
+                            onClick = onRetry,
+                            interactionSource = retryInteraction,
+                            modifier = Modifier.auraPressScale(retryInteraction),
+                        ) { Text("再接続") }
                     }
                 }
             }
 
-            if (isConnected && externalControlsVisible) {
-                if (commandStatus.isNotBlank()) {
-                    Text(commandStatus, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelSmall)
-                }
-                SectionTitle("アプリ")
-                AppPanelButtons(onCommand)
-                SectionTitle("操作")
-                AuraCommands.controls.chunked(2).forEach { row ->
+            AnimatedVisibility(
+                visible = isConnected && externalControlsVisible,
+                enter = fadeIn(tween(if (reducedMotion) AuraMotion.QUICK_MS else AuraMotion.STANDARD_MS)) +
+                    expandVertically(tween(if (reducedMotion) AuraMotion.QUICK_MS else AuraMotion.EMPHASIZED_MS, easing = AuraMotion.Decelerate)),
+                exit = fadeOut(tween(AuraMotion.EXIT_MS)) +
+                    shrinkVertically(tween(AuraMotion.EXIT_MS, easing = AuraMotion.Accelerate)),
+            ) {
+                Column(Modifier.fillMaxWidth()) {
+                    CommandFeedbackBanner(
+                        feedback = commandFeedback,
+                        fallbackStatus = commandStatus,
+                        darkDeck = false,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                    SectionTitle("アプリ")
+                    AppPanelButtons(onCommand, darkDeck = false)
+                    SectionTitle("操作")
+                    AuraCommands.controls.chunked(2).forEach { row ->
+                        Row(Modifier.fillMaxWidth()) {
+                            row.forEach { action ->
+                                ControlButton(action.label, Modifier.weight(1f), darkDeck = false) {
+                                    onCommand(action.label, action.command)
+                                }
+                            }
+                            if (row.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                    SectionTitle("AURA 音量")
                     Row(Modifier.fillMaxWidth()) {
-                        row.forEach { action ->
-                            ControlButton(action.label, Modifier.weight(1f)) { onCommand(action.label, action.command) }
-                        }
-                        if (row.size == 1) Spacer(Modifier.weight(1f))
-                    }
-                }
-                SectionTitle("AURA 音量")
-                Row(Modifier.fillMaxWidth()) {
-                    listOf(0, 4, 8, 12, 15).forEach { value ->
-                        ControlButton(value.toString(), Modifier.weight(1f)) {
-                            onCommand("音量 $value", AuraCommands.mediaVolume(value))
-                        }
-                    }
-                }
-                SectionTitle("透光度")
-                Row(Modifier.fillMaxWidth()) {
-                    AuraCommands.transparencyLabels.forEachIndexed { value, label ->
-                        ControlButton(label, Modifier.weight(1f)) {
-                            onCommand("透光度", AuraCommands.transparency(value))
+                        listOf(0, 4, 8, 12, 15).forEach { value ->
+                            ControlButton(
+                                label = value.toString(),
+                                modifier = Modifier.weight(1f),
+                                selected = selectedVolume == value,
+                                darkDeck = false,
+                            ) {
+                                selectedVolume = value
+                                onCommand("音量 $value", AuraCommands.mediaVolume(value))
+                            }
                         }
                     }
-                }
-                AuraCommands.modes.chunked(2).forEach { row ->
+                    SectionTitle("透光度")
                     Row(Modifier.fillMaxWidth()) {
-                        row.forEach { action ->
-                            ControlButton(action.label, Modifier.weight(1f)) { onCommand(action.label, action.command) }
+                        AuraCommands.transparencyLabels.forEachIndexed { value, label ->
+                            ControlButton(
+                                label = label,
+                                modifier = Modifier.weight(1f),
+                                selected = selectedTransparency == value,
+                                darkDeck = false,
+                            ) {
+                                selectedTransparency = value
+                                onCommand("透光度", AuraCommands.transparency(value))
+                            }
                         }
                     }
-                }
-                SectionTitle("ショートカット")
-                QuickDestinationButtons(onCommand)
-                Spacer(Modifier.height(8.dp))
-                Row(Modifier.fillMaxWidth()) {
-                    ControlButton(if (controlOnly) "操作パネル（投影停止中）" else "投影を停止・操作のみ", Modifier.weight(1f), onPanelMode)
-                    ControlButton("投影・操作を終了", Modifier.weight(1f), onDisconnect)
-                }
-            } else if (!isConnected && errorText == null) {
-                Spacer(Modifier.height(18.dp))
-                CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
-                TextButton(onClick = onDisconnect) { Text("接続をキャンセル") }
-            } else if (!isConnected) {
-                Row(Modifier.fillMaxWidth()) {
-                    ControlButton("再接続", Modifier.weight(1f), onRetry)
-                    ControlButton("投影・操作を終了", Modifier.weight(1f), onDisconnect)
+                    AuraCommands.modes.chunked(2).forEach { row ->
+                        Row(Modifier.fillMaxWidth()) {
+                            row.forEach { action ->
+                                ControlButton(action.label, Modifier.weight(1f), darkDeck = false) {
+                                    onCommand(action.label, action.command)
+                                }
+                            }
+                        }
+                    }
+                    SectionTitle("ショートカット")
+                    QuickDestinationButtons(onCommand)
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.fillMaxWidth()) {
+                        ControlButton(if (controlOnly) "操作パネル（投影停止中）" else "投影を停止・操作のみ", Modifier.weight(1f), darkDeck = false, onClick = onPanelMode)
+                        ControlButton("投影・操作を終了", Modifier.weight(1f), darkDeck = false, onClick = onDisconnect)
+                    }
                 }
             }
-            if (externalControlsVisible) {
-                Spacer(Modifier.height(12.dp))
-                ExperienceTimerResetButton(onTimerReset)
+            if (!isConnected && errorText == null) {
+                Spacer(Modifier.height(22.dp))
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    OpticalConnectBeacon(color = MaterialTheme.colorScheme.primary, size = 56.dp)
+                    Spacer(Modifier.height(10.dp))
+                    TextButton(onClick = onDisconnect) { Text("接続をキャンセル") }
+                }
+            } else if (!isConnected) {
+                Spacer(Modifier.height(10.dp))
+                Row(Modifier.fillMaxWidth()) {
+                    ControlButton("再接続", Modifier.weight(1f), darkDeck = false, onClick = onRetry)
+                    ControlButton("投影・操作を終了", Modifier.weight(1f), darkDeck = false, onClick = onDisconnect)
+                }
+            }
+            AnimatedVisibility(visible = externalControlsVisible) {
+                Column {
+                    Spacer(Modifier.height(12.dp))
+                    ExperienceTimerResetButton(onTimerReset)
+                }
             }
         }
     }
@@ -968,13 +1156,38 @@ internal fun LocalBeamProStreamScreen(
     appCountdown: AppCountdown?,
     timerNow: Long,
     puckTemperature: String? = null,
+    puckBattery: PuckBattery? = null,
+    puckNetworkOnline: Boolean? = null,
+    commandFeedback: CommandFeedback? = null,
+    selectedVolume: Int? = null,
+    onSelectVolume: (Int) -> Unit = { value -> onCommand("音量 $value", AuraCommands.mediaVolume(value)) },
+    selectedTransparency: Int? = null,
+    onSelectTransparency: (Int) -> Unit = { level -> onCommand("透光度", AuraCommands.transparency(level)) },
 ) {
+    val reducedMotion = rememberReducedMotion()
     var controlsVisible by remember { mutableStateOf(false) }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()) {
-        val railWidth = if (controlsVisible) minOf(maxWidth, minOf(300.dp, maxWidth * 0.42f).coerceAtLeast(224.dp))
-            else minOf(148.dp, maxWidth * 0.35f)
-        val levelColumns = if (railWidth >= 296.dp) 5 else 3
+        // Fill only the natural right-side black strip when collapsed so the 16:10 video stays
+        // full-height with zero overlap; expand (shrinking video) when operating.
+        val fullHeightVideoWidth = maxHeight * remoteAspect.coerceAtLeast(0.5f)
+        val naturalRightBlack = (maxWidth - fullHeightVideoWidth).coerceAtLeast(0.dp)
+        val collapsedRailWidth = naturalRightBlack.coerceIn(
+            minimumValue = minOf(124.dp, maxWidth * 0.26f),
+            maximumValue = minOf(216.dp, maxWidth * 0.36f),
+        )
+        val targetRailWidth = if (controlsVisible) minOf(maxWidth, minOf(304.dp, maxWidth * 0.42f).coerceAtLeast(228.dp))
+            else collapsedRailWidth
+        val railWidth by animateDpAsState(
+            targetValue = targetRailWidth,
+            animationSpec = if (reducedMotion) snap() else spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMediumLow,
+            ),
+            label = "stream-rail-width",
+        )
+        val levelColumns = if (targetRailWidth >= 296.dp) 5 else 3
+        val fullVideoRates = videoRates + (audioWarning?.let { "\n$it" } ?: "")
         Row(Modifier.fillMaxSize()) {
             BoxWithConstraints(Modifier.weight(1f).fillMaxHeight().testTag("stream-video-area")) {
                 val (videoWidthPx, videoHeightPx) = fitVideoSize(
@@ -1010,27 +1223,50 @@ internal fun LocalBeamProStreamScreen(
                     },
                 )
 
-                if (!isConnected) {
-                    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = !isConnected,
+                    enter = fadeIn(tween(AuraMotion.QUICK_MS)),
+                    exit = fadeOut(tween(if (reducedMotion) AuraMotion.QUICK_MS else AuraMotion.EMPHASIZED_MS)),
+                ) {
+                    Surface(Modifier.fillMaxSize(), color = AuraCanvasDark, contentColor = AuraInkDark) {
                         Column(
                             Modifier.fillMaxSize().padding(28.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center,
                         ) {
                             if (errorText == null) {
-                                CircularProgressIndicator()
-                                Spacer(Modifier.height(12.dp))
-                                Text(statusText)
-                                Spacer(Modifier.height(12.dp))
-                                OutlinedButton(onClick = onDisconnect) { Text("接続をキャンセル") }
+                                OpticalConnectBeacon(color = AuraCyanDark, size = 68.dp)
+                                Spacer(Modifier.height(14.dp))
+                                Text(statusText, style = MaterialTheme.typography.titleSmall, color = AuraInkDark)
+                                Spacer(Modifier.height(14.dp))
+                                val cancelInteraction = remember { MutableInteractionSource() }
+                                OutlinedButton(
+                                    onClick = onDisconnect,
+                                    interactionSource = cancelInteraction,
+                                    border = BorderStroke(1.dp, AuraDeckBorder),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = AuraInkDark),
+                                    modifier = Modifier.auraPressScale(cancelInteraction),
+                                ) { Text("接続をキャンセル") }
                             } else {
-                                Text("接続に失敗しました", color = MaterialTheme.colorScheme.error)
+                                Text("接続に失敗しました", color = AuraErrorDark, style = MaterialTheme.typography.titleMedium)
                                 Spacer(Modifier.height(8.dp))
-                                Text(errorText, style = MaterialTheme.typography.bodySmall)
-                                Spacer(Modifier.height(16.dp))
+                                Text(errorText, style = MaterialTheme.typography.bodySmall, color = AuraInkMutedDark)
+                                Spacer(Modifier.height(18.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Button(onClick = onRetry) { Text("再接続") }
-                                    OutlinedButton(onClick = onDisconnect) { Text("戻る") }
+                                    val retryInteraction = remember { MutableInteractionSource() }
+                                    val backInteraction = remember { MutableInteractionSource() }
+                                    Button(
+                                        onClick = onRetry,
+                                        interactionSource = retryInteraction,
+                                        modifier = Modifier.auraPressScale(retryInteraction),
+                                    ) { Text("再接続") }
+                                    OutlinedButton(
+                                        onClick = onDisconnect,
+                                        interactionSource = backInteraction,
+                                        border = BorderStroke(1.dp, AuraDeckBorder),
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = AuraInkDark),
+                                        modifier = Modifier.auraPressScale(backInteraction),
+                                    ) { Text("戻る") }
                                 }
                             }
                         }
@@ -1039,70 +1275,104 @@ internal fun LocalBeamProStreamScreen(
             }
             if (isConnected) {
                 Column(Modifier.width(railWidth).fillMaxHeight().testTag("stream-control-rail")) {
-                    StreamToolbar(connectionStatus,
-                        videoRates + (audioWarning?.let { "\n$it" } ?: ""),
-                        controlsVisible, timer, appCountdown, timerNow,
+                    StreamToolbar(
+                        connectionStatus,
+                        fullVideoRates,
+                        controlsVisible,
+                        timer,
+                        appCountdown,
+                        timerNow,
                         puckTemperature = puckTemperature,
+                        puckBattery = puckBattery,
+                        puckNetworkOnline = puckNetworkOnline,
+                        showBadge = true,
                         onTimerStart = onTimerStart,
                         onCloseAllApps = { AuraCommands.closeAllApps.let { onCommand(it.label, it.command) } },
-                        onToggleControls = { controlsVisible = !controlsVisible })
-                    if (controlsVisible) {
+                        onToggleControls = { controlsVisible = !controlsVisible },
+                    )
+                    AnimatedVisibility(
+                        visible = controlsVisible,
+                        enter = if (reducedMotion) fadeIn(tween(AuraMotion.QUICK_MS))
+                        else fadeIn(tween(AuraMotion.STANDARD_MS, easing = AuraMotion.Decelerate)) +
+                            slideInHorizontally(tween(AuraMotion.EMPHASIZED_MS, easing = AuraMotion.Decelerate)) { it / 6 },
+                        exit = if (reducedMotion) fadeOut(tween(AuraMotion.QUICK_MS))
+                        else fadeOut(tween(AuraMotion.EXIT_MS)) +
+                            slideOutHorizontally(tween(AuraMotion.EXIT_MS, easing = AuraMotion.Accelerate)) { it / 6 },
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                    ) {
                         Surface(
-                            modifier = Modifier.fillMaxWidth().weight(1f)
-                                .padding(start = 8.dp, end = 8.dp, bottom = 8.dp)
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(start = 6.dp, end = 6.dp, bottom = 6.dp)
                                 .testTag("stream-controls"),
                             shape = RoundedCornerShape(14.dp),
-                            color = Color.Black.copy(alpha = 0.82f),
-                            contentColor = Color.White,
+                            color = AuraDeckScrim,
+                            contentColor = AuraInkDark,
+                            border = BorderStroke(1.dp, AuraDeckBorder),
                         ) {
                             Column(Modifier.padding(8.dp)) {
                                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                                    if (commandStatus.isNotBlank()) Text(commandStatus, style = MaterialTheme.typography.labelSmall)
-                                    SectionTitle("アプリ")
-                                    AppPanelButtons(onCommand)
-                                    SectionTitle("操作")
+                                    CommandFeedbackBanner(
+                                        feedback = commandFeedback,
+                                        fallbackStatus = commandStatus,
+                                        darkDeck = true,
+                                    )
+                                    SectionTitle("アプリ", darkDeck = true)
+                                    AppPanelButtons(onCommand, darkDeck = true)
+                                    SectionTitle("操作", darkDeck = true)
                                     AuraCommands.controls.chunked(2).forEach { row ->
                                         Row(Modifier.fillMaxWidth()) {
                                             row.forEach { action ->
-                                                ControlButton(action.label, Modifier.weight(1f)) { onCommand(action.label, action.command) }
+                                                ControlButton(action.label, Modifier.weight(1f), darkDeck = true) {
+                                                    onCommand(action.label, action.command)
+                                                }
                                             }
                                             if (row.size == 1) Spacer(Modifier.weight(1f))
                                         }
                                     }
-                                    SectionTitle("AURA 音量")
+                                    SectionTitle("AURA 音量", darkDeck = true)
                                     listOf(0, 4, 8, 12, 15).chunked(levelColumns).forEach { row ->
                                         Row(Modifier.fillMaxWidth()) {
                                             row.forEach { value ->
-                                                ControlButton(value.toString(), Modifier.weight(1f)) {
-                                                    onCommand("音量 $value", AuraCommands.mediaVolume(value))
-                                                }
+                                                ControlButton(
+                                                    label = value.toString(),
+                                                    modifier = Modifier.weight(1f),
+                                                    selected = selectedVolume == value,
+                                                    darkDeck = true,
+                                                ) { onSelectVolume(value) }
                                             }
                                         }
                                     }
-                                    SectionTitle("透光度")
+                                    SectionTitle("透光度", darkDeck = true)
                                     AuraCommands.transparencyLabels.withIndex().toList().chunked(levelColumns).forEach { row ->
                                         Row(Modifier.fillMaxWidth()) {
                                             row.forEach { (value, label) ->
-                                                ControlButton(label, Modifier.weight(1f)) {
-                                                    onCommand("透光度", AuraCommands.transparency(value))
-                                                }
+                                                ControlButton(
+                                                    label = label,
+                                                    modifier = Modifier.weight(1f),
+                                                    selected = selectedTransparency == value,
+                                                    darkDeck = true,
+                                                ) { onSelectTransparency(value) }
                                             }
                                         }
                                     }
                                     AuraCommands.modes.chunked(2).forEach { row ->
                                         Row(Modifier.fillMaxWidth()) {
                                             row.forEach { action ->
-                                                ControlButton(action.label, Modifier.weight(1f)) { onCommand(action.label, action.command) }
+                                                ControlButton(action.label, Modifier.weight(1f), darkDeck = true) {
+                                                    onCommand(action.label, action.command)
+                                                }
                                             }
                                         }
                                     }
-                                    SectionTitle("ショートカット")
+                                    SectionTitle("ショートカット", darkDeck = true)
                                     QuickDestinationButtons(onCommand)
+                                    Spacer(Modifier.height(4.dp))
                                     Row(Modifier.fillMaxWidth()) {
-                                        ControlButton("投影を停止・操作のみ", Modifier.weight(1f), onPanelMode)
-                                        ControlButton("投影・操作を終了", Modifier.weight(1f), onDisconnect)
+                                        ControlButton("投影を停止・操作のみ", Modifier.weight(1f), darkDeck = true, onClick = onPanelMode)
+                                        ControlButton("投影・操作を終了", Modifier.weight(1f), darkDeck = true, onClick = onDisconnect)
                                     }
-                                    Spacer(Modifier.height(12.dp))
+                                    Spacer(Modifier.height(10.dp))
                                     ExperienceTimerResetButton(onTimerReset)
                                 }
                             }
@@ -1115,27 +1385,130 @@ internal fun LocalBeamProStreamScreen(
 }
 
 @Composable
-internal fun AppPanelButtons(onCommand: (String, String) -> Unit) {
+private fun CommandFeedbackBanner(
+    feedback: CommandFeedback?,
+    fallbackStatus: String,
+    darkDeck: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val visible = feedback != null || fallbackStatus.isNotBlank()
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(AuraMotion.QUICK_MS)) + expandVertically(tween(AuraMotion.STANDARD_MS)),
+        exit = fadeOut(tween(AuraMotion.EXIT_MS)) + shrinkVertically(tween(AuraMotion.EXIT_MS)),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        val state = feedback?.state ?: if (fallbackStatus == "OK") CommandFeedbackState.OK else CommandFeedbackState.FAILED
+        val bgColor by animateColorAsState(
+            targetValue = when (state) {
+                CommandFeedbackState.RUNNING -> if (darkDeck) AuraCyanContainerDark else MaterialTheme.colorScheme.primaryContainer
+                CommandFeedbackState.OK -> if (darkDeck) Color(0xFF0F3B26) else Color(0xFFD8F5E3)
+                CommandFeedbackState.FAILED -> if (darkDeck) Color(0xFF47181C) else MaterialTheme.colorScheme.errorContainer
+            },
+            animationSpec = tween(AuraMotion.STANDARD_MS),
+            label = "cmd-feedback-bg",
+        )
+        val fgColor by animateColorAsState(
+            targetValue = when (state) {
+                CommandFeedbackState.RUNNING -> if (darkDeck) AuraOnCyanContainerDark else MaterialTheme.colorScheme.onPrimaryContainer
+                CommandFeedbackState.OK -> if (darkDeck) AuraLiveGreen else Color(0xFF0E532A)
+                CommandFeedbackState.FAILED -> if (darkDeck) AuraErrorDark else MaterialTheme.colorScheme.onErrorContainer
+            },
+            animationSpec = tween(AuraMotion.STANDARD_MS),
+            label = "cmd-feedback-fg",
+        )
+        Surface(
+            color = bgColor,
+            contentColor = fgColor,
+            shape = RoundedCornerShape(8.dp),
+            modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+        ) {
+            AnimatedContent(
+                targetState = feedback to fallbackStatus,
+                transitionSpec = { fadeIn(tween(AuraMotion.QUICK_MS)) togetherWith fadeOut(tween(AuraMotion.QUICK_MS)) },
+                label = "cmd-feedback-content",
+            ) { (item, raw) ->
+                Row(
+                    Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    when (state) {
+                        CommandFeedbackState.RUNNING -> CircularProgressIndicator(
+                            modifier = Modifier.size(12.dp),
+                            strokeWidth = 1.8.dp,
+                            color = fgColor,
+                        )
+                        CommandFeedbackState.OK -> Icon(AuraIcons.Check, contentDescription = null, modifier = Modifier.size(13.dp))
+                        CommandFeedbackState.FAILED -> Icon(AuraIcons.Close, contentDescription = null, modifier = Modifier.size(13.dp))
+                    }
+                    val statusLabel = when (state) {
+                        CommandFeedbackState.RUNNING -> uiText("実行中…")
+                        CommandFeedbackState.OK -> "OK"
+                        CommandFeedbackState.FAILED -> uiText("失敗")
+                    }
+                    val detail = item?.label?.let { " · ${uiText(it)}" }.orEmpty()
+                    androidx.compose.material3.Text(
+                        text = if (item != null) "$statusLabel$detail" else uiText(raw),
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AppPanelButtons(
+    onCommand: (String, String) -> Unit,
+    darkDeck: Boolean = false,
+) {
     Column(Modifier.fillMaxWidth().testTag("app-panel-actions")) {
         Row(Modifier.fillMaxWidth()) {
             AuraCommands.appPanelActions.take(2).forEach { action ->
-                AppControlButton(action, Modifier.weight(1f), onCommand)
+                AppControlButton(action, Modifier.weight(1f), darkDeck, onCommand)
             }
         }
-        Surface(modifier = Modifier.fillMaxWidth().padding(2.dp).testTag("maps-xr-group"),
-            shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant,
-            contentColor = MaterialTheme.colorScheme.onSurfaceVariant) {
+        Surface(
+            modifier = Modifier.fillMaxWidth().padding(2.dp).testTag("maps-xr-group"),
+            shape = RoundedCornerShape(10.dp),
+            color = if (darkDeck) AuraDeckChipSurface else MaterialTheme.colorScheme.surfaceVariant,
+            contentColor = if (darkDeck) AuraInkDark else MaterialTheme.colorScheme.onSurfaceVariant,
+            border = if (darkDeck) BorderStroke(1.dp, AuraDeckBorder) else null,
+        ) {
             Column {
-                Text("Maps XR", Modifier.padding(start = 8.dp, top = 4.dp),
-                    style = MaterialTheme.typography.labelSmall)
+                Text(
+                    "Maps XR",
+                    Modifier.padding(start = 8.dp, top = 5.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (darkDeck) AuraCyanDark else MaterialTheme.colorScheme.primary,
+                )
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
                     AuraCommands.appPanelActions.subList(2, 5).forEachIndexed { index, action ->
-                        if (index > 0) VerticalDivider(Modifier.fillMaxHeight())
-                        TextButton(onClick = { onCommand(action.label, action.command) },
-                            modifier = Modifier.weight(1f).sizeIn(minWidth = 48.dp, minHeight = 48.dp),
-                            contentPadding = PaddingValues(2.dp)) {
-                            Text(action.label, style = MaterialTheme.typography.labelSmall,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        if (index > 0) VerticalDivider(
+                            Modifier.fillMaxHeight(),
+                            color = if (darkDeck) AuraDeckBorder else MaterialTheme.colorScheme.outlineVariant,
+                        )
+                        val interactionSource = remember { MutableInteractionSource() }
+                        TextButton(
+                            onClick = { onCommand(action.label, action.command) },
+                            interactionSource = interactionSource,
+                            colors = ButtonDefaults.textButtonColors(
+                                contentColor = if (darkDeck) AuraInkDark else MaterialTheme.colorScheme.onSurface,
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .auraPressScale(interactionSource),
+                            contentPadding = PaddingValues(2.dp),
+                        ) {
+                            Text(
+                                action.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            )
                         }
                     }
                 }
@@ -1143,7 +1516,7 @@ internal fun AppPanelButtons(onCommand: (String, String) -> Unit) {
         }
         AuraCommands.appPanelActions.drop(5).chunked(2).forEach { row ->
             Row(Modifier.fillMaxWidth()) {
-                row.forEach { action -> AppControlButton(action, Modifier.weight(1f), onCommand) }
+                row.forEach { action -> AppControlButton(action, Modifier.weight(1f), darkDeck, onCommand) }
                 if (row.size == 1) Spacer(Modifier.weight(1f))
             }
         }
@@ -1151,27 +1524,87 @@ internal fun AppPanelButtons(onCommand: (String, String) -> Unit) {
 }
 
 @Composable
-private fun AppControlButton(action: AuraAction, modifier: Modifier, onCommand: (String, String) -> Unit) {
+private fun AppControlButton(
+    action: AuraAction,
+    modifier: Modifier,
+    darkDeck: Boolean,
+    onCommand: (String, String) -> Unit,
+) {
     if (action.label == "Gemini") {
         Row(modifier) {
-            ControlButton("Gemini 起動", Modifier.weight(1f)) { onCommand("Gemini", action.command) }
-            ControlButton("Gemini 終了", Modifier.weight(1f)) {
+            ControlButton("Gemini 起動", Modifier.weight(1f), darkDeck = darkDeck) { onCommand("Gemini", action.command) }
+            ControlButton("Gemini 終了", Modifier.weight(1f), darkDeck = darkDeck) {
                 onCommand("Gemini", AuraCommands.geminiClose)
             }
         }
     } else {
-        ControlButton(action.label, modifier) { onCommand(action.label, action.command) }
+        ControlButton(action.label, modifier, darkDeck = darkDeck) { onCommand(action.label, action.command) }
     }
 }
 
 @Composable
-private fun SectionTitle(label: String) {
-    Text(label, modifier = Modifier.padding(top = 8.dp, bottom = 3.dp), style = MaterialTheme.typography.labelMedium)
+private fun SectionTitle(label: String, darkDeck: Boolean = false) {
+    Text(
+        label,
+        modifier = Modifier.padding(top = 10.dp, bottom = 4.dp, start = 2.dp),
+        style = MaterialTheme.typography.labelMedium,
+        color = if (darkDeck) AuraCyanDark.copy(alpha = 0.9f) else MaterialTheme.colorScheme.primary,
+    )
 }
 
 @Composable
-private fun ControlButton(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    OutlinedButton(onClick = onClick, modifier = modifier.padding(2.dp), contentPadding = PaddingValues(6.dp)) {
+private fun ControlButton(
+    label: String,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    darkDeck: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val containerColor by animateColorAsState(
+        targetValue = when {
+            selected && darkDeck -> AuraCyanContainerDark
+            selected -> MaterialTheme.colorScheme.primaryContainer
+            darkDeck -> AuraDeckChipSurface
+            else -> Color.Transparent
+        },
+        animationSpec = tween(AuraMotion.QUICK_MS),
+        label = "ctrl-btn-bg",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = when {
+            selected && darkDeck -> AuraOnCyanContainerDark
+            selected -> MaterialTheme.colorScheme.onPrimaryContainer
+            darkDeck -> AuraInkDark
+            else -> MaterialTheme.colorScheme.onSurface
+        },
+        animationSpec = tween(AuraMotion.QUICK_MS),
+        label = "ctrl-btn-fg",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            selected && darkDeck -> AuraCyanDark
+            selected -> MaterialTheme.colorScheme.primary
+            darkDeck -> AuraDeckBorder
+            else -> MaterialTheme.colorScheme.outlineVariant
+        },
+        animationSpec = tween(AuraMotion.QUICK_MS),
+        label = "ctrl-btn-border",
+    )
+    OutlinedButton(
+        onClick = onClick,
+        interactionSource = interactionSource,
+        shape = MaterialTheme.shapes.small,
+        border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = containerColor,
+            contentColor = contentColor,
+        ),
+        modifier = modifier
+            .padding(2.dp)
+            .auraPressScale(interactionSource),
+        contentPadding = PaddingValues(6.dp),
+    ) {
         Text(label, style = MaterialTheme.typography.labelSmall)
     }
 }

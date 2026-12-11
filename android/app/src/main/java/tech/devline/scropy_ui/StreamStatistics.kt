@@ -59,3 +59,91 @@ internal fun streamConnectionStatus(usb: Boolean, connected: Boolean, failed: Bo
     val transport = if (usb) "USB" else "Wi-Fi"
     return "$transport ${if (connected) "接続中" else if (failed) "接続失敗" else "接続待機中…"}"
 }
+
+internal data class PuckBattery(val percent: Int, val charging: Boolean)
+
+private val IFACE_LINE_REGEX = Regex("""^\d+:\s+\S+""")
+
+/** Parse Android `dumpsys battery` output into percentage and charging state. */
+internal fun parsePuckBattery(output: String): PuckBattery? {
+    var level: Int? = null
+    var scale = 100
+    var charging = false
+    for (raw in output.lineSequence()) {
+        val line = raw.trim()
+        when {
+            line.startsWith("level:") -> level = line.substringAfter(':').trim().toIntOrNull()
+            line.startsWith("scale:") -> line.substringAfter(':').trim().toIntOrNull()?.takeIf { it > 0 }?.let { scale = it }
+            line.startsWith("status:") -> {
+                val status = line.substringAfter(':').trim().toIntOrNull()
+                if (status == 2) charging = true
+            }
+            line.equals("AC powered: true", ignoreCase = true) ||
+                line.equals("USB powered: true", ignoreCase = true) ||
+                line.equals("Wireless powered: true", ignoreCase = true) -> charging = true
+        }
+    }
+    val rawLevel = level ?: return null
+    val pct = ((rawLevel * 100.0) / scale).roundToInt().coerceIn(0, 100)
+    return PuckBattery(pct, charging)
+}
+
+/** Determine whether Puck has an active Wi-Fi IPv4 address from `ip -4 -o addr show`. */
+internal fun parsePuckNetworkOnline(output: String): Boolean? {
+    if (output.isBlank()) return null
+    val hasInterfaceLines = output.lineSequence().any { IFACE_LINE_REGEX.containsMatchIn(it.trim()) }
+    if (!hasInterfaceLines) return null
+    return tech.devline.scropy_ui.adb.wifiIpv4(output) != null
+}
+
+internal data class ParsedStreamTelemetry(
+    val statusLine: String,
+    val resolution: String?,
+    val fpsLabel: String?,
+    val bitrateLabel: String?,
+    val warning: String?,
+    val puckDegreesC: Int?,
+)
+
+private val FPS_METRIC_REGEX = Regex("""(\d+(?:\.\d+)?|—)\s*fps""")
+private val MBPS_METRIC_REGEX = Regex("""(\d+(?:\.\d+)?|—)\s*Mbps""")
+private val TEMP_DEG_REGEX = Regex("""(-?\d+)\s*°C""")
+
+/** Split stream telemetry into distinct non-overlapping lines so metrics and temperature never clip. */
+internal fun parseStreamTelemetry(
+    connectionStatus: String,
+    videoRates: String,
+    puckTemperature: String?,
+): ParsedStreamTelemetry {
+    val parts = streamStatisticsParts(connectionStatus, videoRates)
+    val status = parts.firstOrNull().orEmpty()
+    val rest = parts.drop(1)
+    var resolution: String? = null
+    var fps: String? = null
+    var mbps: String? = null
+    val warnings = mutableListOf<String>()
+
+    for (part in rest) {
+        val fpsMatch = FPS_METRIC_REGEX.find(part)
+        val mbpsMatch = MBPS_METRIC_REGEX.find(part)
+        when {
+            resolution == null && '×' in part && fpsMatch == null && mbpsMatch == null -> {
+                resolution = part
+            }
+            fpsMatch != null || mbpsMatch != null -> {
+                if (fpsMatch != null) fps = "${fpsMatch.groupValues[1]} fps"
+                if (mbpsMatch != null) mbps = "${mbpsMatch.groupValues[1]} Mbps"
+            }
+            part.isNotBlank() -> warnings += part
+        }
+    }
+    val degrees = puckTemperature?.let { TEMP_DEG_REGEX.find(it)?.groupValues?.get(1)?.toIntOrNull() }
+    return ParsedStreamTelemetry(
+        statusLine = status,
+        resolution = resolution,
+        fpsLabel = fps,
+        bitrateLabel = mbps,
+        warning = warnings.takeIf { it.isNotEmpty() }?.joinToString(" · "),
+        puckDegreesC = degrees,
+    )
+}

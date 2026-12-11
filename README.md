@@ -6,8 +6,9 @@ An independent Android and local-web screen controller by [NegiGao](https://gith
 
 ## Public edition
 
-- **Current releases:** Android **0.53-public** (versionCode 3) and Mac/Web **3.12.12**. Download the public APK or Apple Silicon Mac ZIP from [GitHub Releases](https://github.com/NegiGao/aura-control/releases).
-- Android shows the USB/Wi-Fi options as soon as the controller receives USB access permission. The projection status can show the AURA Puck’s estimated surface temperature, when the device reports it.
+- **Current releases:** Android **0.56-public** (versionCode 6) and Mac/Web **3.12.12**. Download the public APK or Apple Silicon Mac ZIP from [GitHub Releases](https://github.com/NegiGao/aura-control/releases).
+- Android 0.56-public introduces an XREAL-inspired spatial UI, adaptive AR-sunglasses cast/control launcher icon, smooth screen/panel transitions (honoring Android's Remove animations setting), illustrated quality/frame-rate options, undoable saved-device removal, multi-WLAN (`wlan0`/`wlan1`) USB→Wi-Fi bootstrap, lower-allocation media decoding, and bounded `diag.log` rotation.
+- Android shows the USB/Wi-Fi options as soon as the controller receives USB access permission. In landscape casting, the collapsed right sidebar fits strictly inside the natural black area next to the 16:10 video without covering it, showing connection state, resolution, FPS, bitrate, AURA Puck surface temperature, Puck battery, and Puck Wi-Fi status when reported by the device.
 - On both editions, USB projection defaults to low quality (about 800p on AURA) and a 60 fps cap. Choose 30/60 fps and a different resolution before casting. Web USB MP4 recording respects these settings.
 - Mac/Web discovers AURA on the active WLAN instead of assuming `wlan0`. It supports rediscovery at a new IP or an authorized wireless ADB port, checks the physical serial before reconnecting, and does not restart an active USB projection to set up Wi-Fi. Wireless debugging still requires device authorization.
 - Android handset controller: USB/OTG and supported Wi-Fi ADB connections, video/audio forwarding, external-display output and on-device controls.
@@ -75,13 +76,13 @@ Public source availability does not remove third-party license obligations. The 
 
 ## 中文
 
-这是 NegiGao 的个人独立公开版，不是 XREAL / Google 官方产品。当前版本：**安卓 0.53-public、Mac／Web 3.12.12**。[下载公开版 APK 或 Mac 安装包](https://github.com/NegiGao/aura-control/releases)。公开版按钮与布局保留，不包含内部演示应用、旧收藏、设备记录或日志。
+这是 NegiGao 的个人独立公开版，不是 XREAL / Google 官方产品。当前版本：**安卓 0.56-public、Mac／Web 3.12.12**。[下载公开版 APK 或 Mac 安装包](https://github.com/NegiGao/aura-control/releases)。公开版按钮与布局保留，不包含内部演示应用、旧收藏、设备记录或日志。
 
-安卓允许 USB 访问后，当前页面会直接显示 USB／Wi-Fi 投屏选项。投屏时如设备提供 Puck 温控数据，状态栏会显示机身估算温度。两端 USB 默认低画质（AURA 约 800p）／60fps 上限，可改分辨率或选 30fps；网页 USB 录像也使用所选规格。网页会检查实际 Wi-Fi 接口（包括 `wlan1`），并在重新连接前核对设备序号。
+安卓 0.56-public 升级为深空光学风格界面与自适应 AR 墨镜投屏手控图标，加入页面切换/侧栏展开等交互动效（遵循系统“移除动画”设置）与图文结合的初始画质/帧率选项；横屏投屏默认态在画面右侧黑区内展示连接状态、分辨率、FPS、码率、Puck 估算温度、Puck 电量与联网状态，不遮挡 16:10 投屏画面。同时优化了多 WLAN 接口（含 `wlan1`）USB→Wi-Fi 引导、音视频解码缓冲复用、日志轮转与设备删除撤销提示。允许 USB 访问后当前页面仍直接显示 USB／Wi-Fi 投屏选项；两端 USB 默认低画质（AURA 约 800p）／60fps 上限，可改分辨率或选 30fps，网页 USB 录像也使用所选规格。网页会检查实际 Wi-Fi 接口（包括 `wlan1`），并在重新连接前核对设备序号。
 
 网页投屏异常退出后，若能重新发现设备，即使 IP 变了也会按硬件序号尝试恢复同一台设备的 Wi-Fi 投屏；约 18 秒仍未恢复时优先尝试同一台设备的 USB。切到 USB 后不会自动跳回 Wi-Fi，点击「停止」会取消恢复。录像恢复时会另存一段 MP4，断线期间的画面无法补回。投屏进程未退出的画面冻结不在此功能范围内。
 
-公开 APK 的版本码为 3；同一签名的旧公开版可覆盖安装，内部版无需卸载。部分 XR 操作需要兼容的开发固件和 `su 0` 权限，普通量产系统不保证支持。Maps XR 教程会备份并重置引导状态，地标与普通启动会标记引导完成。
+公开 APK 的版本码为 6；同一签名的旧公开版（0.49-public / 0.53-public 等）可覆盖安装，内部版无需卸载。部分 XR 操作需要兼容的开发固件和 `su 0` 权限，普通量产系统不保证支持。Maps XR 教程会备份并重置引导状态，地标与普通启动会标记引导完成。
 
 手机使用独立应用 ID；网页使用独立端口 `8775`、数据目录和收藏键，不会读取其他版本的数据。网页的“输入网址／打开／保存／下拉选择”保留，首次启动列表为空。Google APP 必须已安装在被控设备上。
 
@@ -89,13 +90,13 @@ Public source availability does not remove third-party license obligations. The 
 
 ## 日本語
 
-NegiGao による個人の独立公開版です。XREAL / Google の公式製品ではありません。現在のバージョンは **Android 0.53-public、Mac／Web 3.12.12** です。[公開版 APK／Mac 版のダウンロード](https://github.com/NegiGao/aura-control/releases)。公開版のレイアウトと操作ボタンを維持し、社内向けデモ、保存済みサイト、端末記録、ログは含みません。
+NegiGao による個人の独立公開版です。XREAL / Google の公式製品ではありません。現在のバージョンは **Android 0.56-public、Mac／Web 3.12.12** です。[公開版 APK／Mac 版のダウンロード](https://github.com/NegiGao/aura-control/releases)。公開版のレイアウトと操作ボタンを維持し、社内向けデモ、保存済みサイト、端末記録、ログは含みません。
 
-Android では USB アクセスを許可すると、同じ画面に USB／Wi-Fi 投影の選択肢が表示されます。端末が対応している場合、投影中に Puck の推定表面温度を表示します。両方の USB 投影は低画質（AURA では約 800p）／上限 60fps が初期値で、解像度と 30／60fps を変更できます。Web の USB 録画も選択した設定を使用します。Web の自動検出は `wlan1` など実際の Wi-Fi インターフェースを確認し、再接続時に同じ端末かをシリアル番号で照合します。
+Android 0.56-public では、深みのあるダーク系 UI と AR サングラス＋投影操作モチーフのアダプティブアイコンへ刷新し、画面遷移・サイドパネル展開などのモーション（端末の「アニメーションを削除」設定に追従）とアイコン付き画質・フレームレート選択を追加しました。横画面の通常投影時は、16:10 映像を遮らない右側の余白エリアに、接続状態・解像度・FPS・ビットレート・Puck 推定表面温度・Puck バッテリー残量・Puck Wi-Fi 接続状態を表示します。あわせて `wlan1` を含むアクティブな Wi-Fi インターフェース検出、映像・音声デコード時のバッファ再利用、ログサイズ制限、保存端末の誤削除防止（元に戻す）にも対応しました。両方の USB 投影は低画質（AURA では約 800p）／上限 60fps が初期値で、解像度と 30／60fps を変更できます。Web の USB 録画も選択した設定を使用します。Web の自動検出は `wlan1` など実際の Wi-Fi インターフェースを確認し、再接続時に同じ端末かをシリアル番号で照合します。
 
 Web では Wi-Fi 投影が異常終了した場合、端末を再検出できれば、IP アドレスが変わってもシリアル番号で同一端末を確認して復旧を試みます。約18秒で復旧できない場合は同じ端末の USB 接続を優先します。USB に切り替えた後は自動で Wi-Fi に戻らず、「停止」で復旧を中止できます。録画の再開時は別の MP4 に保存され、切断中の映像は補完されません。投影プロセスが残ったまま映像が止まる場合は対象外です。
 
-公開 APK の内部バージョンコードは 3 です。同じ署名で配布された旧公開版からは上書きできます。XR 操作の一部は対応開発用ファームウェアと `su 0` 権限が必要です。Maps XR のガイドは設定をバックアップして初回状態に戻し、通常起動・地名検索はガイド完了状態に変更します。
+公開 APK の内部バージョンコードは 6 です。同じ署名で配布された旧公開版（0.49-public / 0.53-public 等）からは上書きできます。XR 操作の一部は対応開発用ファームウェアと `su 0` 権限が必要です。Maps XR のガイドは設定をバックアップして初回状態に戻し、通常起動・地名検索はガイド完了状態に変更します。
 
 AndroidアプリID、Webのポート `8775`、保存領域は他の版と分離しています。URL入力・開く・保存・保存先一覧は維持し、初回の一覧は空です。対象アプリは操作先の端末に別途インストールしてください。
 

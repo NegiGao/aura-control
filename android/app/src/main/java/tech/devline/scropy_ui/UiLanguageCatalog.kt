@@ -222,6 +222,11 @@ internal val uiMessages = mapOf(
     "無線接続先のシリアル番号が一致しません。接続を中止しました" to listOf("无线目标设备序号不匹配，已停止连接。", "The wireless device serial does not match. Connection stopped."),
     "AURA + Beam Pro 音声" to listOf("AURA + Beam Pro 声音", "AURA + Beam Pro audio"),
     "Aura Control Public" to listOf("Aura Control Public", "Aura Control Public"),
+    "削除しました" to listOf("已删除", "Removed"),
+    "元に戻す" to listOf("撤销", "Undo"),
+    "実行中…" to listOf("执行中…", "Running…"),
+    "オンライン" to listOf("在线", "Online"),
+    "オフライン" to listOf("离线", "Offline"),
 )
 
 internal data class UiPattern(val ja: String, val zh: String, val en: String)

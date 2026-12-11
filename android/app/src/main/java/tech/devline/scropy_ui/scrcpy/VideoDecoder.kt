@@ -45,6 +45,7 @@ class VideoDecoder(
 
     private var codec: MediaCodec? = null
     private val codecLock = Object()
+    private val outputBufferInfo = MediaCodec.BufferInfo()
     private var mimeType: String? = null
     @Volatile private var currentWidth = width
     @Volatile private var currentHeight = height
@@ -72,6 +73,7 @@ class VideoDecoder(
 
             isRunning = true
             val dis = DataInputStream(stream.inputStream)
+            var packetBuf = ByteArray(65_536)
 
             while (isRunning && !stream.isClosed()) {
                 val ptsFlags = dis.readLong()
@@ -96,19 +98,21 @@ class VideoDecoder(
 
                 val isConfig = (ptsFlags and ScrcpyProtocol.FLAG_CONFIG) != 0L
                 val pts      = if (isConfig) 0L else (ptsFlags and ScrcpyProtocol.PTS_MASK)
-                val data     = ByteArray(dataSize)
-                dis.readFully(data)
+                if (packetBuf.size < dataSize) {
+                    packetBuf = ByteArray(dataSize)
+                }
+                dis.readFully(packetBuf, 0, dataSize)
 
                 // Count complete video payloads only; config packets are bytes, not frames.
                 videoBytesReceived += dataSize
                 if (!isConfig) framesReceived++
 
-                if (isConfig) lastConfigData = data.clone()
+                if (isConfig) lastConfigData = packetBuf.copyOf(dataSize)
 
                 synchronized(codecLock) {
                     val mc = codec ?: return@synchronized // no codec → discard
                     try {
-                        feedToCodec(mc, data, pts, isConfig)
+                        feedToCodec(mc, packetBuf, dataSize, pts, isConfig)
                         drainCodec(mc)
                     } catch (e: IllegalStateException) {
                         Log.w(TAG, "Codec error (surface destroyed?), releasing codec", e)
@@ -155,7 +159,7 @@ class VideoDecoder(
                 // Re-feed cached config (SPS/PPS) so decoder is ready for next keyframe
                 lastConfigData?.let { cfg ->
                     val mc = codec ?: return@let
-                    feedToCodec(mc, cfg, 0L, isConfig = true)
+                    feedToCodec(mc, cfg, cfg.size, 0L, isConfig = true)
                     Log.d(TAG, "Re-fed config packet (${cfg.size} bytes)")
                 }
                 Log.d(TAG, "Codec restarted with new surface")
@@ -182,7 +186,7 @@ class VideoDecoder(
         mc.start()
     }
 
-    private fun feedToCodec(mc: MediaCodec, data: ByteArray, pts: Long, isConfig: Boolean) {
+    private fun feedToCodec(mc: MediaCodec, data: ByteArray, length: Int, pts: Long, isConfig: Boolean) {
         // One 30 fps frame is ~33 ms apart. Five milliseconds was too short on
         // Beam Pro's Qualcomm decoder and caused valid H.264 packets to be
         // dropped during brief buffer recycling pauses.
@@ -192,14 +196,14 @@ class VideoDecoder(
 
         val buf = mc.getInputBuffer(idx) ?: return
         buf.clear()
-        buf.put(data)
+        buf.put(data, 0, length)
 
         val flags = if (isConfig) MediaCodec.BUFFER_FLAG_CODEC_CONFIG else 0
-        mc.queueInputBuffer(idx, 0, data.size, pts, flags)
+        mc.queueInputBuffer(idx, 0, length, pts, flags)
     }
 
     private fun drainCodec(mc: MediaCodec) {
-        val info    = MediaCodec.BufferInfo()
+        val info    = outputBufferInfo
         val timeout = 0L   // non-blocking
         while (true) {
             val idx = mc.dequeueOutputBuffer(info, timeout)
